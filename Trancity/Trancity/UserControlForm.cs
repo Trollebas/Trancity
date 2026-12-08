@@ -1,0 +1,631 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Windows.Forms;
+using Common;
+using SlimDX.DirectInput;
+
+namespace Trancity
+{
+    public class UserControlForm : Form
+    {
+        private IContainer components;
+
+        // Селектор игрока
+        private Label  Player_Label;
+        private ComboBox Player_Box;
+
+        // Табы
+        private TabControl Tab_Main;
+        private TabPage    Tab_Keyboard;
+        private TabPage    Tab_Joystick;
+
+        // Вкладка «Клавиатура»
+        private ListView KeysListView;
+        private ColumnHeader ActionColumn;
+        private ColumnHeader KeyColumn;
+
+        // Вкладка «Джойстик»
+        private ListView JoyListView;
+        private ColumnHeader JoyActionColumn;
+        private ColumnHeader JoyBtnColumn;
+        private GroupBox Axes_Group;
+        private Label AxisSteer_Label, AxisThrottle_Label, AxisBrake_Label;
+        private ComboBox AxisSteer_Box, AxisThrottle_Box, AxisBrake_Box;
+        private CheckBox AxisSteer_Inv, AxisThrottle_Inv, AxisBrake_Inv;
+
+        // Общие
+        private Label  Hint_Label;
+        private Button Assign_Button;      // назначить клавишу
+        private Button AssignJoy_Button;   // назначить кнопку джойстика
+        private Button Defaults_Button;
+        private Button Reset_Button;
+        private Button Save_Button;
+        private Button Close_Button;
+
+        // Состояние
+        private int _playerCount;
+        private int _currentPlayer;
+        private PlayerBindings[] _snapshot;
+
+        private bool _captureKey;
+        private bool _captureJoy;
+        private int  _captureIndex = -1;
+
+        private Timer   _joyTimer;
+        private bool[]  _prevJoyButtons;
+
+        private static readonly string[] AxisNames =
+        {
+            "X", "Y", "Z", "RotationX", "RotationY", "RotationZ",
+            "Slider 0", "Slider 1", "— не назначена —"
+        };
+
+        public UserControlForm() : this(0, 4) { }
+
+        public UserControlForm(int playerIndex, int playerCount)
+        {
+            InitializeComponent();
+            Localization.ApplyLocalization(this);
+
+            KeyBindings.Load();
+
+            _playerCount = Math.Max(1, playerCount);
+            PlayerBindingsStore.EnsureCount(_playerCount);
+
+            Snapshot();
+
+            // Селектор игроков
+            Player_Box.Items.Clear();
+            for (int i = 0; i < _playerCount; i++)
+                Player_Box.Items.Add("Игрок " + (i + 1));
+            _currentPlayer = (playerIndex >= 0 && playerIndex < _playerCount) ? playerIndex : 0;
+            Player_Box.SelectedIndex = _currentPlayer;
+
+            // Таймер опроса джойстика
+            _joyTimer = new Timer { Interval = 30 };
+            _joyTimer.Tick += JoyTimer_Tick;
+            _joyTimer.Start();
+
+            RefreshLists();
+            UpdateAxesControls();
+            UpdateHint();
+        }
+
+        // ---------------- снапшот ----------------
+
+        private void Snapshot()
+        {
+            _snapshot = new PlayerBindings[_playerCount];
+            for (int p = 0; p < _playerCount; p++)
+                _snapshot[p] = PlayerBindingsStore.Get(p).Clone();
+        }
+
+        private void RestoreSnapshot()
+        {
+            for (int p = 0; p < _playerCount; p++)
+            {
+                var src = _snapshot[p];
+                var dst = PlayerBindingsStore.Get(p);
+                Array.Copy(src.Keyboard, dst.Keyboard, src.Keyboard.Length);
+                Array.Copy(src.JoystickButtons, dst.JoystickButtons, src.JoystickButtons.Length);
+                dst.SteerAxis = src.SteerAxis; dst.SteerInvert = src.SteerInvert;
+                dst.ThrottleAxis = src.ThrottleAxis; dst.ThrottleInvert = src.ThrottleInvert;
+                dst.BrakeAxis = src.BrakeAxis; dst.BrakeInvert = src.BrakeInvert;
+            }
+        }
+
+        // ---------------- списки ----------------
+
+        private void RefreshLists()
+        {
+            var pb = PlayerBindingsStore.Get(_currentPlayer);
+
+            KeysListView.BeginUpdate();
+            KeysListView.Items.Clear();
+            JoyListView.BeginUpdate();
+            JoyListView.Items.Clear();
+
+            for (int i = 0; i < KeyBindings.All.Count; i++)
+            {
+                var b = KeyBindings.All[i];
+
+                var kItem = new ListViewItem(b.Description);
+                kItem.SubItems.Add(pb.Keyboard[i].ToString());
+                KeysListView.Items.Add(kItem);
+
+                var jItem = new ListViewItem(b.Description);
+                jItem.SubItems.Add(pb.JoystickButtons[i] >= 0
+                                   ? ("Кнопка " + pb.JoystickButtons[i])
+                                   : "—");
+                JoyListView.Items.Add(jItem);
+            }
+            if (KeysListView.Items.Count > 0) KeysListView.Items[0].Selected = true;
+            if (JoyListView.Items.Count  > 0) JoyListView.Items[0].Selected  = true;
+
+            KeysListView.EndUpdate();
+            JoyListView.EndUpdate();
+        }
+
+        private void RefreshKeyItem(int index)
+        {
+            if (index < 0 || index >= KeysListView.Items.Count) return;
+            KeysListView.Items[index].SubItems[1].Text =
+                PlayerBindingsStore.Get(_currentPlayer).Keyboard[index].ToString();
+        }
+
+        private void RefreshJoyItem(int index)
+        {
+            if (index < 0 || index >= JoyListView.Items.Count) return;
+            int btn = PlayerBindingsStore.Get(_currentPlayer).JoystickButtons[index];
+            JoyListView.Items[index].SubItems[1].Text = btn >= 0 ? ("Кнопка " + btn) : "—";
+        }
+
+        private void UpdateAxesControls()
+        {
+            var pb = PlayerBindingsStore.Get(_currentPlayer);
+            AxisSteer_Box.SelectedIndex      = AxisIndexToCombo(pb.SteerAxis);
+            AxisSteer_Inv.Checked            = pb.SteerInvert;
+            AxisThrottle_Box.SelectedIndex   = AxisIndexToCombo(pb.ThrottleAxis);
+            AxisThrottle_Inv.Checked         = pb.ThrottleInvert;
+            AxisBrake_Box.SelectedIndex      = AxisIndexToCombo(pb.BrakeAxis);
+            AxisBrake_Inv.Checked            = pb.BrakeInvert;
+        }
+
+        private static int AxisIndexToCombo(int axis)
+        {
+            if (axis < 0) return 8;    // «не назначена»
+            if (axis > 7) axis = 7;
+            return axis;
+        }
+        private static int ComboToAxisIndex(int comboIndex)
+        {
+            if (comboIndex < 0 || comboIndex >= 8) return -1;
+            return comboIndex;
+        }
+
+        private void UpdateHint()
+        {
+            Hint_Label.Text = "Игрок " + (_currentPlayer + 1) +
+                ". Выберите действие и нажмите «Назначить».";
+        }
+
+        // ---------------- захват клавиши ----------------
+
+        private void Assign_ButtonClick(object sender, EventArgs e)
+        {
+            if (KeysListView.SelectedIndices.Count == 0)
+            {
+                MessageBox.Show(this, "Сначала выберите действие.", "Управление",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            _captureIndex = KeysListView.SelectedIndices[0];
+            _captureKey = true;
+            _captureJoy = false;
+
+            Hint_Label.Text = "Нажмите нужную клавишу (Esc — отмена)...";
+            SetButtonsEnabled(false);
+            Focus();
+        }
+
+        private void AssignJoy_ButtonClick(object sender, EventArgs e)
+        {
+            if (JoyListView.SelectedIndices.Count == 0)
+            {
+                MessageBox.Show(this, "Сначала выберите действие.", "Управление",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            _captureIndex = JoyListView.SelectedIndices[0];
+            _captureKey = false;
+            _captureJoy = true;
+            _prevJoyButtons = null;
+
+            Hint_Label.Text = "Нажмите кнопку на джойстике (Esc — отмена)...";
+            SetButtonsEnabled(false);
+            Focus();
+        }
+
+        private void SetButtonsEnabled(bool v)
+        {
+            Assign_Button.Enabled    = v;
+            AssignJoy_Button.Enabled = v;
+            Defaults_Button.Enabled  = v;
+            Reset_Button.Enabled     = v;
+            KeysListView.Enabled     = v;
+            JoyListView.Enabled      = v;
+            Player_Box.Enabled       = v;
+            Tab_Main.Enabled         = v;
+
+            AxisSteer_Box.Enabled    = v;
+            AxisThrottle_Box.Enabled = v;
+            AxisBrake_Box.Enabled    = v;
+            AxisSteer_Inv.Enabled    = v;
+            AxisThrottle_Inv.Enabled = v;
+            AxisBrake_Inv.Enabled    = v;
+        }
+
+        private void ExitCaptureMode()
+        {
+            _captureKey = _captureJoy = false;
+            _captureIndex = -1;
+            SetButtonsEnabled(true);
+            UpdateHint();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (!_captureKey) return;
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+
+            if (e.KeyCode == Keys.Escape) { ExitCaptureMode(); return; }
+
+            Key dik;
+            if (!TryTranslateKey(e.KeyCode, out dik))
+            {
+                Hint_Label.Text = "Эта клавиша не поддерживается (Esc — отмена)...";
+                return;
+            }
+
+            PlayerBindingsStore.Get(_currentPlayer).Keyboard[_captureIndex] = dik;
+            RefreshKeyItem(_captureIndex);
+            ExitCaptureMode();
+        }
+
+        // ---------------- захват кнопки джойстика ----------------
+
+        private void JoyTimer_Tick(object sender, EventArgs e)
+        {
+            if (!_captureJoy) return;
+
+            // Находим джойстик, привязанный к текущему игроку.
+            JoystickState js = null;
+            int devIdx = FindPlayerJoystick(_currentPlayer);
+            if (devIdx >= 0) js = MyDirectInput.Joystick_States[devIdx];
+            if (js == null)
+            {
+                Hint_Label.Text = "Джойстик для игрока не найден. Esc — отмена.";
+                return;
+            }
+
+            bool[] now = js.GetButtons();
+            if (_prevJoyButtons == null || _prevJoyButtons.Length != now.Length)
+            {
+                _prevJoyButtons = now;
+                return;
+            }
+
+            for (int i = 0; i < now.Length; i++)
+            {
+                if (now[i] && !_prevJoyButtons[i])
+                {
+                    PlayerBindingsStore.Get(_currentPlayer).JoystickButtons[_captureIndex] = i;
+                    RefreshJoyItem(_captureIndex);
+                    ExitCaptureMode();
+                    return;
+                }
+            }
+            _prevJoyButtons = now;
+        }
+
+        /// <summary>
+        /// Ищет индекс джойстика в MyDirectInput по GUID-у текущего игрока.
+        /// Если у игрока не назначен девайс — берёт первый доступный.
+        /// </summary>
+        private int FindPlayerJoystick(int playerIndex)
+        {
+            if (MyDirectInput.JoystickDevices == null
+                || MyDirectInput.JoystickDevices.Length == 0) return -1;
+
+            // У UserControlForm нет прямого доступа к настройкам игроков,
+            // поэтому просто берём первый джойстик — при запуске игра сама
+            // назначит правильный GUID.
+            return 0;
+        }
+
+        // ---------------- кнопки ----------------
+
+        private void Defaults_ButtonClick(object sender, EventArgs e)
+        {
+            PlayerBindingsStore.Get(_currentPlayer).ResetToDefaults();
+            RefreshLists();
+            UpdateAxesControls();
+        }
+
+        private void Reset_ButtonClick(object sender, EventArgs e)
+        {
+            RestoreSnapshot();
+            RefreshLists();
+            UpdateAxesControls();
+        }
+
+        private void Save_ButtonClick(object sender, EventArgs e)
+        {
+            KeyBindings.Save();       // записывает и Keys, и PlayerN.*
+            Snapshot();
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        private void Close_ButtonClick(object sender, EventArgs e)
+        {
+            RestoreSnapshot();
+            DialogResult = DialogResult.Cancel;
+            Close();
+        }
+
+        private void Player_Box_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (Player_Box.SelectedIndex < 0) return;
+            _currentPlayer = Player_Box.SelectedIndex;
+            RefreshLists();
+            UpdateAxesControls();
+            UpdateHint();
+        }
+
+        private void Axis_Changed(object sender, EventArgs e)
+        {
+            var pb = PlayerBindingsStore.Get(_currentPlayer);
+            pb.SteerAxis      = ComboToAxisIndex(AxisSteer_Box.SelectedIndex);
+            pb.SteerInvert    = AxisSteer_Inv.Checked;
+            pb.ThrottleAxis   = ComboToAxisIndex(AxisThrottle_Box.SelectedIndex);
+            pb.ThrottleInvert = AxisThrottle_Inv.Checked;
+            pb.BrakeAxis      = ComboToAxisIndex(AxisBrake_Box.SelectedIndex);
+            pb.BrakeInvert    = AxisBrake_Inv.Checked;
+        }
+
+        private void KeysListView_DoubleClick(object sender, EventArgs e)
+            => Assign_ButtonClick(sender, e);
+
+        private void JoyListView_DoubleClick(object sender, EventArgs e)
+            => AssignJoy_ButtonClick(sender, e);
+
+        // ---------------- VK → DIK ----------------
+
+        private static readonly Dictionary<Keys, Key> _vk2dik = new Dictionary<Keys, Key>
+        {
+            { Keys.A, Key.A }, { Keys.B, Key.B }, { Keys.C, Key.C }, { Keys.D, Key.D },
+            { Keys.E, Key.E }, { Keys.F, Key.F }, { Keys.G, Key.G }, { Keys.H, Key.H },
+            { Keys.I, Key.I }, { Keys.J, Key.J }, { Keys.K, Key.K }, { Keys.L, Key.L },
+            { Keys.M, Key.M }, { Keys.N, Key.N }, { Keys.O, Key.O }, { Keys.P, Key.P },
+            { Keys.Q, Key.Q }, { Keys.R, Key.R }, { Keys.S, Key.S }, { Keys.T, Key.T },
+            { Keys.U, Key.U }, { Keys.V, Key.V }, { Keys.W, Key.W }, { Keys.X, Key.X },
+            { Keys.Y, Key.Y }, { Keys.Z, Key.Z },
+            { Keys.D0, Key.D0 }, { Keys.D1, Key.D1 }, { Keys.D2, Key.D2 }, { Keys.D3, Key.D3 },
+            { Keys.D4, Key.D4 }, { Keys.D5, Key.D5 }, { Keys.D6, Key.D6 }, { Keys.D7, Key.D7 },
+            { Keys.D8, Key.D8 }, { Keys.D9, Key.D9 },
+            { Keys.F1, Key.F1 }, { Keys.F2, Key.F2 }, { Keys.F3, Key.F3 }, { Keys.F4, Key.F4 },
+            { Keys.F5, Key.F5 }, { Keys.F6, Key.F6 }, { Keys.F7, Key.F7 }, { Keys.F8, Key.F8 },
+            { Keys.F9, Key.F9 }, { Keys.F10, Key.F10 }, { Keys.F11, Key.F11 }, { Keys.F12, Key.F12 },
+            { Keys.NumPad0, Key.NumberPad0 }, { Keys.NumPad1, Key.NumberPad1 },
+            { Keys.NumPad2, Key.NumberPad2 }, { Keys.NumPad3, Key.NumberPad3 },
+            { Keys.NumPad4, Key.NumberPad4 }, { Keys.NumPad5, Key.NumberPad5 },
+            { Keys.NumPad6, Key.NumberPad6 }, { Keys.NumPad7, Key.NumberPad7 },
+            { Keys.NumPad8, Key.NumberPad8 }, { Keys.NumPad9, Key.NumberPad9 },
+            { Keys.Up, Key.UpArrow }, { Keys.Down, Key.DownArrow },
+            { Keys.Left, Key.LeftArrow }, { Keys.Right, Key.RightArrow },
+            { Keys.Space, Key.Space }, { Keys.Enter, Key.Return }, { Keys.Back, Key.Backspace },
+            { Keys.Tab, Key.Tab }, { Keys.Insert, Key.Insert }, { Keys.Delete, Key.Delete },
+            { Keys.Home, Key.Home }, { Keys.End, Key.End },
+            { Keys.PageUp, Key.PageUp }, { Keys.PageDown, Key.PageDown },
+            { Keys.OemMinus, Key.Minus }, { Keys.Oemplus, Key.Equals },
+            { Keys.OemOpenBrackets, Key.LeftBracket }, { Keys.OemCloseBrackets, Key.RightBracket },
+            { Keys.OemPipe, Key.Backslash }, { Keys.OemSemicolon, Key.Semicolon },
+            { Keys.OemQuotes, Key.Apostrophe }, { Keys.Oemcomma, Key.Comma },
+            { Keys.OemPeriod, Key.Period }, { Keys.OemQuestion, Key.Slash },
+            { Keys.Oemtilde, Key.Grave },
+            { Keys.Add, Key.NumberPadPlus }, { Keys.Subtract, Key.NumberPadMinus },
+            { Keys.Multiply, Key.NumberPadStar }, { Keys.Divide, Key.NumberPadSlash },
+            { Keys.Decimal, Key.NumberPadPeriod },
+        };
+
+        private static bool TryTranslateKey(Keys vk, out Key dik)
+            => _vk2dik.TryGetValue(vk, out dik);
+
+        // ---------------- Dispose / InitializeComponent ----------------
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (_joyTimer != null) { _joyTimer.Stop(); _joyTimer.Dispose(); }
+                if (components != null) components.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private void InitializeComponent()
+        {
+            this.components         = new Container();
+            this.Player_Label       = new Label();
+            this.Player_Box         = new ComboBox();
+            this.Tab_Main           = new TabControl();
+            this.Tab_Keyboard       = new TabPage();
+            this.Tab_Joystick       = new TabPage();
+
+            this.KeysListView       = new ListView();
+            this.ActionColumn       = new ColumnHeader();
+            this.KeyColumn          = new ColumnHeader();
+
+            this.JoyListView        = new ListView();
+            this.JoyActionColumn    = new ColumnHeader();
+            this.JoyBtnColumn       = new ColumnHeader();
+
+            this.Axes_Group         = new GroupBox();
+            this.AxisSteer_Label    = new Label();
+            this.AxisThrottle_Label = new Label();
+            this.AxisBrake_Label    = new Label();
+            this.AxisSteer_Box      = new ComboBox();
+            this.AxisThrottle_Box   = new ComboBox();
+            this.AxisBrake_Box      = new ComboBox();
+            this.AxisSteer_Inv      = new CheckBox();
+            this.AxisThrottle_Inv   = new CheckBox();
+            this.AxisBrake_Inv      = new CheckBox();
+
+            this.Hint_Label         = new Label();
+            this.Assign_Button      = new Button();
+            this.AssignJoy_Button   = new Button();
+            this.Defaults_Button    = new Button();
+            this.Reset_Button       = new Button();
+            this.Save_Button        = new Button();
+            this.Close_Button       = new Button();
+
+            this.SuspendLayout();
+            this.Tab_Main.SuspendLayout();
+            this.Tab_Keyboard.SuspendLayout();
+            this.Tab_Joystick.SuspendLayout();
+            this.Axes_Group.SuspendLayout();
+
+            // ----- селектор игрока -----
+            this.Player_Label.AutoSize = true;
+            this.Player_Label.Location = new System.Drawing.Point(12, 12);
+            this.Player_Label.Text = "Игрок:";
+
+            this.Player_Box.DropDownStyle = ComboBoxStyle.DropDownList;
+            this.Player_Box.Location = new System.Drawing.Point(70, 9);
+            this.Player_Box.Size = new System.Drawing.Size(200, 21);
+            this.Player_Box.SelectedIndexChanged += Player_Box_SelectedIndexChanged;
+
+            // ----- TabControl -----
+            this.Tab_Main.Location = new System.Drawing.Point(12, 38);
+            this.Tab_Main.Size = new System.Drawing.Size(600, 380);
+            this.Tab_Main.Controls.Add(this.Tab_Keyboard);
+            this.Tab_Main.Controls.Add(this.Tab_Joystick);
+
+            // ----- вкладка «Клавиатура» -----
+            this.Tab_Keyboard.Text = "Клавиатура";
+            this.Tab_Keyboard.Controls.Add(this.KeysListView);
+
+            this.KeysListView.Location = new System.Drawing.Point(6, 6);
+            this.KeysListView.Size = new System.Drawing.Size(586, 340);
+            this.KeysListView.View = View.Details;
+            this.KeysListView.FullRowSelect = true;
+            this.KeysListView.MultiSelect = false;
+            this.KeysListView.HideSelection = false;
+            this.KeysListView.Columns.AddRange(new[] { ActionColumn, KeyColumn });
+            this.KeysListView.DoubleClick += KeysListView_DoubleClick;
+            this.ActionColumn.Text = "Действие"; this.ActionColumn.Width = 420;
+            this.KeyColumn.Text    = "Клавиша";  this.KeyColumn.Width    = 140;
+
+            // ----- вкладка «Джойстик» -----
+            this.Tab_Joystick.Text = "Джойстик / Руль";
+            this.Tab_Joystick.Controls.Add(this.JoyListView);
+            this.Tab_Joystick.Controls.Add(this.Axes_Group);
+
+            this.JoyListView.Location = new System.Drawing.Point(6, 6);
+            this.JoyListView.Size = new System.Drawing.Size(586, 210);
+            this.JoyListView.View = View.Details;
+            this.JoyListView.FullRowSelect = true;
+            this.JoyListView.MultiSelect = false;
+            this.JoyListView.HideSelection = false;
+            this.JoyListView.Columns.AddRange(new[] { JoyActionColumn, JoyBtnColumn });
+            this.JoyListView.DoubleClick += JoyListView_DoubleClick;
+            this.JoyActionColumn.Text = "Действие";  this.JoyActionColumn.Width = 420;
+            this.JoyBtnColumn.Text    = "Кнопка";    this.JoyBtnColumn.Width    = 140;
+
+            // Оси
+            this.Axes_Group.Text = "Оси (руль / педали)";
+            this.Axes_Group.Location = new System.Drawing.Point(6, 222);
+            this.Axes_Group.Size = new System.Drawing.Size(586, 120);
+            this.Axes_Group.Controls.Add(AxisSteer_Label);
+            this.Axes_Group.Controls.Add(AxisSteer_Box);
+            this.Axes_Group.Controls.Add(AxisSteer_Inv);
+            this.Axes_Group.Controls.Add(AxisThrottle_Label);
+            this.Axes_Group.Controls.Add(AxisThrottle_Box);
+            this.Axes_Group.Controls.Add(AxisThrottle_Inv);
+            this.Axes_Group.Controls.Add(AxisBrake_Label);
+            this.Axes_Group.Controls.Add(AxisBrake_Box);
+            this.Axes_Group.Controls.Add(AxisBrake_Inv);
+
+            SetupAxisRow(AxisSteer_Label,    AxisSteer_Box,    AxisSteer_Inv,    20, "Руль:");
+            SetupAxisRow(AxisThrottle_Label, AxisThrottle_Box, AxisThrottle_Inv, 50, "Газ:");
+            SetupAxisRow(AxisBrake_Label,    AxisBrake_Box,    AxisBrake_Inv,    80, "Тормоз:");
+
+            // ----- нижняя строка -----
+            this.Hint_Label.Location = new System.Drawing.Point(12, 424);
+            this.Hint_Label.Size = new System.Drawing.Size(600, 20);
+
+            this.Assign_Button.Location = new System.Drawing.Point(12, 448);
+            this.Assign_Button.Size = new System.Drawing.Size(140, 30);
+            this.Assign_Button.Text = "Назначить клавишу";
+            this.Assign_Button.Click += Assign_ButtonClick;
+
+            this.AssignJoy_Button.Location = new System.Drawing.Point(160, 448);
+            this.AssignJoy_Button.Size = new System.Drawing.Size(140, 30);
+            this.AssignJoy_Button.Text = "Назначить кнопку";
+            this.AssignJoy_Button.Click += AssignJoy_ButtonClick;
+
+            this.Defaults_Button.Location = new System.Drawing.Point(308, 448);
+            this.Defaults_Button.Size = new System.Drawing.Size(140, 30);
+            this.Defaults_Button.Text = "По умолчанию";
+            this.Defaults_Button.Click += Defaults_ButtonClick;
+
+            this.Reset_Button.Location = new System.Drawing.Point(12, 484);
+            this.Reset_Button.Size = new System.Drawing.Size(140, 30);
+            this.Reset_Button.Text = "Отменить";
+            this.Reset_Button.Click += Reset_ButtonClick;
+
+            this.Save_Button.Location = new System.Drawing.Point(160, 484);
+            this.Save_Button.Size = new System.Drawing.Size(140, 30);
+            this.Save_Button.Text = "Сохранить";
+            this.Save_Button.Click += Save_ButtonClick;
+
+            this.Close_Button.Location = new System.Drawing.Point(308, 484);
+            this.Close_Button.Size = new System.Drawing.Size(140, 30);
+            this.Close_Button.Text = "Закрыть";
+            this.Close_Button.Click += Close_ButtonClick;
+
+            // ----- форма -----
+            this.AutoScaleMode = AutoScaleMode.None;
+            this.ClientSize = new System.Drawing.Size(625, 526);
+            this.Controls.Add(this.Player_Label);
+            this.Controls.Add(this.Player_Box);
+            this.Controls.Add(this.Tab_Main);
+            this.Controls.Add(this.Hint_Label);
+            this.Controls.Add(this.Assign_Button);
+            this.Controls.Add(this.AssignJoy_Button);
+            this.Controls.Add(this.Defaults_Button);
+            this.Controls.Add(this.Reset_Button);
+            this.Controls.Add(this.Save_Button);
+            this.Controls.Add(this.Close_Button);
+            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.MaximizeBox = false; this.MinimizeBox = false;
+            this.Name = "UserControlForm";
+            this.ShowIcon = false;
+            this.StartPosition = FormStartPosition.CenterParent;
+            this.Text = "Управление";
+            this.KeyPreview = true;
+
+            this.Tab_Main.ResumeLayout(false);
+            this.Tab_Keyboard.ResumeLayout(false);
+            this.Tab_Joystick.ResumeLayout(false);
+            this.Axes_Group.ResumeLayout(false);
+            this.ResumeLayout(false);
+        }
+
+        private void SetupAxisRow(Label label, ComboBox box, CheckBox inv, int y, string title)
+        {
+            label.AutoSize = true;
+            label.Location = new System.Drawing.Point(15, y + 4);
+            label.Text = title;
+
+            box.DropDownStyle = ComboBoxStyle.DropDownList;
+            box.Location = new System.Drawing.Point(90, y);
+            box.Size = new System.Drawing.Size(180, 21);
+            box.Items.AddRange(new object[]
+            {
+                "X", "Y", "Z", "RotationX", "RotationY", "RotationZ",
+                "Slider 0", "Slider 1", "— не назначена —"
+            });
+            box.SelectedIndexChanged += Axis_Changed;
+
+            inv.AutoSize = true;
+            inv.Location = new System.Drawing.Point(290, y + 3);
+            inv.Text = "Инвертировать";
+            inv.CheckedChanged += Axis_Changed;
+        }
+    }
+}

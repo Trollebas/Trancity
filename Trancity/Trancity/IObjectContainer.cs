@@ -1,10 +1,9 @@
-﻿namespace Trancity
+using System.Collections;
+
+namespace Trancity
 {
-    using System.Collections;
-
-    public interface IObjectContainer
-    {
-        ArrayList объекты { get; }
-    }
+	public interface IObjectContainer
+	{
+		ArrayList objects { get; }
+	}
 }
-

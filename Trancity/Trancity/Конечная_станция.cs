@@ -1,7 +1,6 @@
-﻿namespace Trancity
+namespace Trancity
 {
-    public class Конечная_станция
-    {
-    }
+	public class Конечная_станция
+	{
+	}
 }
-

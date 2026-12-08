@@ -1,324 +1,323 @@
-﻿namespace Trancity
+using System;
+using System.ComponentModel;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace Trancity
 {
-    using System;
-    using System.ComponentModel;
-    using System.Drawing;
-    using System.Windows.Forms;
+	public class TimeBox : UserControl
+	{
+		private IContainer components;
 
-    public class TimeBox : UserControl
-    {
-        private IContainer components = null;
-        private int h;
-        private int m;
-        private int pos;
-        private int s;
-        private System.Windows.Forms.TextBox text_box;
-        private bool view_seconds;
+		private int h;
 
-        public event EventHandler TimeChanged;
+		private int m;
 
-        public TimeBox()
-        {
-            this.InitializeComponent();
-            base.EnabledChanged += new EventHandler(this.TimeBox_EnabledChanged);
-        }
+		private int pos;
 
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing && (this.components != null))
-            {
-                this.components.Dispose();
-            }
-            base.Dispose(disposing);
-        }
+		private int s;
 
-        public void InitializeComponent()
-        {
-            this.text_box = new System.Windows.Forms.TextBox();
-            base.SuspendLayout();
-            this.text_box.BackColor = System.Drawing.SystemColors.Window;
-            this.text_box.Dock = System.Windows.Forms.DockStyle.Top;
-            this.text_box.Location = new System.Drawing.Point(0, 0);
-            this.text_box.Name = "text_box";
-            this.text_box.ReadOnly = true;
-            this.text_box.Size = new System.Drawing.Size(100, 0x15);
-            this.text_box.TabIndex = 0;
-            this.text_box.Text = "00:00";
-            this.text_box.TextAlign = System.Windows.Forms.HorizontalAlignment.Center;
-            this.text_box.DoubleClick += new EventHandler(this.text_box_DoubleClick);
-            this.text_box.Click += new EventHandler(this.text_box_Click);
-            this.text_box.Leave += new EventHandler(this.text_box_Leave);
-            this.text_box.KeyPress += new KeyPressEventHandler(this.text_box_KeyPress);
-            this.text_box.KeyDown += new KeyEventHandler(this.text_box_KeyDown);
-            base.Controls.Add(this.text_box);
-            this.Font = new System.Drawing.Font("Verdana", 8.25f, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, 0xcc);
-            this.MinimumSize = new System.Drawing.Size(40, 0x15);
-            base.Name = "TimeBox";
-            base.Size = new System.Drawing.Size(100, 0x15);
-            base.ResumeLayout(false);
-            base.PerformLayout();
-        }
+		private TextBox text_box;
 
-        public void Redraw()
-        {
-            this.text_box.Text = this.h.ToString("00") + ":" + this.m.ToString("00");
-            if (this.view_seconds)
-            {
-                this.text_box.Text = this.text_box.Text + ":" + this.s.ToString("00");
-            }
-            this.text_box.SelectionStart = (this.pos / 2) * 3;
-            this.text_box.SelectionLength = 2;
-        }
+		private bool view_seconds;
 
-        public void text_box_Click(object sender, EventArgs e)
-        {
-            this.pos = (this.text_box.SelectionStart / 3) * 2;
-            this.Redraw();
-        }
+		public int Hours
+		{
+			get
+			{
+				return h;
+			}
+			set
+			{
+				while (value < 0)
+				{
+					value += 24;
+				}
+				h = value % 24;
+				Redraw();
+			}
+		}
 
-        public void text_box_DoubleClick(object sender, EventArgs e)
-        {
-            this.Redraw();
-        }
+		public int Minutes
+		{
+			get
+			{
+				return m;
+			}
+			set
+			{
+				while (value < 0)
+				{
+					value += 60;
+				}
+				m = value % 60;
+				Redraw();
+			}
+		}
 
-        public void text_box_KeyDown(object sender, KeyEventArgs e)
-        {
-            e.Handled = true;
-            if ((e.KeyCode == Keys.Up) || (e.KeyCode == Keys.Down))
-            {
-                int num = (e.KeyCode == Keys.Up) ? 1 : -1;
-                this.pos = (this.pos / 2) * 2;
-                switch (this.pos)
-                {
-                    case 0:
-                        this.Hours += num;
-                        break;
+		public int Seconds
+		{
+			get
+			{
+				return s;
+			}
+			set
+			{
+				while (value < 0)
+				{
+					value += 60;
+				}
+				s = value % 60;
+				Redraw();
+			}
+		}
 
-                    case 2:
-                        this.Minutes += num;
-                        break;
+		public DateTime Time
+		{
+			get
+			{
+				return new DateTime(1, 1, 1, h, m, s);
+			}
+			set
+			{
+				h = value.Hour;
+				m = value.Minute;
+				s = value.Second;
+				Redraw();
+			}
+		}
 
-                    case 4:
-                        this.Seconds += num;
-                        break;
-                }
-                if (this.TimeChanged != null)
-                {
-                    this.TimeChanged(this, new EventArgs());
-                }
-            }
-            if ((e.KeyCode == Keys.Left) || (e.KeyCode == Keys.Right))
-            {
-                int num2 = (e.KeyCode == Keys.Right) ? 1 : -1;
-                this.pos = ((this.pos / 2) + num2) * 2;
-                if ((this.pos >= 6) || ((this.pos >= 4) && !this.view_seconds))
-                {
-                    this.pos = 0;
-                }
-                if (this.pos < 0)
-                {
-                    this.pos = this.view_seconds ? 4 : 2;
-                }
-            }
-            this.Redraw();
-        }
+		public int Time_Minutes
+		{
+			get
+			{
+				return m + 60 * h;
+			}
+			set
+			{
+				while (value < 0)
+				{
+					value += 1440;
+				}
+				s = 0;
+				m = value % 60;
+				h = value / 60 % 24;
+				Redraw();
+			}
+		}
 
-        public void text_box_KeyPress(object sender, KeyPressEventArgs e)
-        {
-            if ((e.KeyChar >= '0') && (e.KeyChar <= '9'))
-            {
-                int num = e.KeyChar - '0';
-                switch (this.pos)
-                {
-                    case 0:
-                        this.h = num;
-                        break;
+		public int Time_Seconds
+		{
+			get
+			{
+				return s + 60 * (m + 60 * h);
+			}
+			set
+			{
+				while (value < 0)
+				{
+					value += 86400;
+				}
+				s = value % 60;
+				m = value / 60 % 60;
+				h = value / 3600 % 24;
+				Redraw();
+			}
+		}
 
-                    case 1:
-                        this.h = (10 * this.h) + num;
-                        if (this.h > 0x17)
-                        {
-                            this.h = 0x17;
-                        }
-                        break;
+		public bool ViewSeconds
+		{
+			get
+			{
+				return view_seconds;
+			}
+			set
+			{
+				view_seconds = value;
+				if (!value && pos >= 4)
+				{
+					pos = 2;
+				}
+				Redraw();
+			}
+		}
 
-                    case 2:
-                        this.m = num;
-                        break;
+		public event EventHandler TimeChanged;
 
-                    case 3:
-                        this.m = (10 * this.m) + num;
-                        if (this.m > 0x3b)
-                        {
-                            this.m = 0x3b;
-                        }
-                        break;
+		public TimeBox()
+		{
+			InitializeComponent();
+			base.EnabledChanged += TimeBox_EnabledChanged;
+		}
 
-                    case 4:
-                        this.s = num;
-                        break;
+		protected override void Dispose(bool disposing)
+		{
+			if (disposing && components != null)
+			{
+				components.Dispose();
+			}
+			base.Dispose(disposing);
+		}
 
-                    case 5:
-                        this.s = (10 * this.s) + num;
-                        if (this.s > 0x3b)
-                        {
-                            this.s = 0x3b;
-                        }
-                        break;
-                }
-                this.pos++;
-                if ((this.pos >= 6) || ((this.pos >= 4) && !this.view_seconds))
-                {
-                    this.pos = 0;
-                }
-                this.Redraw();
-                if (this.TimeChanged != null)
-                {
-                    this.TimeChanged(this, new EventArgs());
-                }
-            }
-        }
+		private void InitializeComponent()
+		{
+			this.text_box = new System.Windows.Forms.TextBox();
+			base.SuspendLayout();
+			this.text_box.BackColor = System.Drawing.SystemColors.Window;
+			this.text_box.Dock = System.Windows.Forms.DockStyle.Top;
+			this.text_box.Location = new System.Drawing.Point(0, 0);
+			this.text_box.Name = "text_box";
+			this.text_box.ReadOnly = true;
+			this.text_box.Size = new System.Drawing.Size(100, 21);
+			this.text_box.TabIndex = 0;
+			this.text_box.Text = "00:00";
+			this.text_box.TextAlign = System.Windows.Forms.HorizontalAlignment.Center;
+			this.text_box.DoubleClick += new System.EventHandler(text_box_DoubleClick);
+			this.text_box.Click += new System.EventHandler(text_box_Click);
+			this.text_box.Leave += new System.EventHandler(text_box_Leave);
+			this.text_box.KeyPress += new System.Windows.Forms.KeyPressEventHandler(text_box_KeyPress);
+			this.text_box.KeyDown += new System.Windows.Forms.KeyEventHandler(text_box_KeyDown);
+			base.Controls.Add(this.text_box);
+			this.Font = new System.Drawing.Font("Verdana", 8.25f, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, 204);
+			this.MinimumSize = new System.Drawing.Size(40, 21);
+			base.Name = "TimeBox";
+			base.Size = new System.Drawing.Size(100, 21);
+			base.ResumeLayout(false);
+			base.PerformLayout();
+		}
 
-        public void text_box_Leave(object sender, EventArgs e)
-        {
-            this.pos = (this.pos / 2) * 2;
-        }
+		private void Redraw()
+		{
+			text_box.Text = h.ToString("00") + ":" + m.ToString("00");
+			if (view_seconds)
+			{
+				text_box.Text = text_box.Text + ":" + s.ToString("00");
+			}
+			text_box.SelectionStart = pos / 2 * 3;
+			text_box.SelectionLength = 2;
+		}
 
-        public void TimeBox_EnabledChanged(object sender, EventArgs e)
-        {
-            this.text_box.Enabled = base.Enabled;
-            if (base.Enabled)
-            {
-                this.text_box.BackColor = SystemColors.Window;
-                this.text_box.ForeColor = SystemColors.WindowText;
-            }
-            else
-            {
-                this.text_box.BackColor = SystemColors.Control;
-                this.text_box.ForeColor = SystemColors.ControlDark;
-            }
-        }
+		private void text_box_Click(object sender, EventArgs e)
+		{
+			pos = text_box.SelectionStart / 3 * 2;
+			Redraw();
+		}
 
-        public int Hours
-        {
-            get
-            {
-                return this.h;
-            }
-            set
-            {
-                while (value < 0)
-                {
-                    value += 0x18;
-                }
-                this.h = value % 0x18;
-                this.Redraw();
-            }
-        }
+		private void text_box_DoubleClick(object sender, EventArgs e)
+		{
+			Redraw();
+		}
 
-        public int Minutes
-        {
-            get
-            {
-                return this.m;
-            }
-            set
-            {
-                while (value < 0)
-                {
-                    value += 60;
-                }
-                this.m = value % 60;
-                this.Redraw();
-            }
-        }
+		private void text_box_KeyDown(object sender, KeyEventArgs e)
+		{
+			e.Handled = true;
+			if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)
+			{
+				int num = ((e.KeyCode == Keys.Up) ? 1 : (-1));
+				pos = pos / 2 * 2;
+				switch (pos)
+				{
+				case 0:
+					Hours += num;
+					break;
+				case 2:
+					Minutes += num;
+					break;
+				case 4:
+					Seconds += num;
+					break;
+				}
+				if (this.TimeChanged != null)
+				{
+					this.TimeChanged(this, new EventArgs());
+				}
+			}
+			if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right)
+			{
+				int num2 = ((e.KeyCode == Keys.Right) ? 1 : (-1));
+				pos = (pos / 2 + num2) * 2;
+				if (pos >= 6 || (pos >= 4 && !view_seconds))
+				{
+					pos = 0;
+				}
+				if (pos < 0)
+				{
+					pos = (view_seconds ? 4 : 2);
+				}
+			}
+			Redraw();
+		}
 
-        public int Seconds
-        {
-            get
-            {
-                return this.s;
-            }
-            set
-            {
-                while (value < 0)
-                {
-                    value += 60;
-                }
-                this.s = value % 60;
-                this.Redraw();
-            }
-        }
+		private void text_box_KeyPress(object sender, KeyPressEventArgs e)
+		{
+			if (e.KeyChar < '0' || e.KeyChar > '9')
+			{
+				return;
+			}
+			int num = e.KeyChar - 48;
+			switch (pos)
+			{
+			case 0:
+				h = num;
+				break;
+			case 1:
+				h = 10 * h + num;
+				if (h > 23)
+				{
+					h = 23;
+				}
+				break;
+			case 2:
+				m = num;
+				break;
+			case 3:
+				m = 10 * m + num;
+				if (m > 59)
+				{
+					m = 59;
+				}
+				break;
+			case 4:
+				s = num;
+				break;
+			case 5:
+				s = 10 * s + num;
+				if (s > 59)
+				{
+					s = 59;
+				}
+				break;
+			}
+			pos++;
+			if (pos >= 6 || (pos >= 4 && !view_seconds))
+			{
+				pos = 0;
+			}
+			Redraw();
+			if (this.TimeChanged != null)
+			{
+				this.TimeChanged(this, new EventArgs());
+			}
+		}
 
-        public DateTime Time
-        {
-            get
-            {
-                return new DateTime(1, 1, 1, this.h, this.m, this.s);
-            }
-            set
-            {
-                this.h = value.Hour;
-                this.m = value.Minute;
-                this.s = value.Second;
-                this.Redraw();
-            }
-        }
+		private void text_box_Leave(object sender, EventArgs e)
+		{
+			pos = pos / 2 * 2;
+		}
 
-        public int Time_Minutes
-        {
-            get
-            {
-                return (this.m + (60 * this.h));
-            }
-            set
-            {
-                while (value < 0)
-                {
-                    value += 0x5a0;
-                }
-                this.s = 0;
-                this.m = value % 60;
-                this.h = (value / 60) % 0x18;
-                this.Redraw();
-            }
-        }
-
-        public int Time_Seconds
-        {
-            get
-            {
-                return (this.s + (60 * (this.m + (60 * this.h))));
-            }
-            set
-            {
-                while (value < 0)
-                {
-                    value += 0x15180;
-                }
-                this.s = value % 60;
-                this.m = (value / 60) % 60;
-                this.h = (value / 0xe10) % 0x18;
-                this.Redraw();
-            }
-        }
-
-        public bool ViewSeconds
-        {
-            get
-            {
-                return this.view_seconds;
-            }
-            set
-            {
-                this.view_seconds = value;
-                if (!value && (this.pos >= 4))
-                {
-                    this.pos = 2;
-                }
-                this.Redraw();
-            }
-        }
-    }
+		private void TimeBox_EnabledChanged(object sender, EventArgs e)
+		{
+			text_box.Enabled = base.Enabled;
+			if (base.Enabled)
+			{
+				text_box.BackColor = SystemColors.Window;
+				text_box.ForeColor = SystemColors.WindowText;
+			}
+			else
+			{
+				text_box.BackColor = SystemColors.Control;
+				text_box.ForeColor = SystemColors.ControlDark;
+			}
+		}
+	}
 }
-
