@@ -1,43 +1,29 @@
-﻿/*
- * Created by SharpDevelop.
- * User: serg
- * Date: 22.09.2013
- * Time: 12:37
- * 
- * To change this template use Tools | Options | Coding | Edit Standard Headers.
- */
 using Engine;
 using System;
+using System.Globalization;
 using System.Windows.Forms;
+using System.ComponentModel; // Добавляем для атрибутов
 
 namespace Common
 {
-    /// <summary>
-    /// Попытка придумать свой контрол для ввода чисел
-    /// </summary>
     public class NumericBox : TextBox
     {
-        public event EventHandler EnterPressed;
-
-        public NumericBox() : base()
-        {
-            this.KeyPress += new KeyPressEventHandler(NumericBox_KeyPress);
-        }
-
-        private void NumericBox_KeyPress(object sender, KeyPressEventArgs e)
-        {
-            if ((e.KeyChar == '.') && !(sender as TextBox).Text.Contains("."))
-                e.KeyChar = '.';
-            else if (!(Char.IsDigit(e.KeyChar) || char.IsControl(e.KeyChar)))
-                e.Handled = true;
-            if ((e.KeyChar == (char)13) && (EnterPressed != null))
-                EnterPressed(sender, null);
-        }
-
+        // ★ 1. Запрещаем дизайнеру сохранять это свойство в InitializeComponent
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public double Value
         {
             get
             {
+                // ★ 2. Если мы в дизайнере, не трогаем Xml.DoubleFormat и не грузим движок
+                if (DesignMode || LicenseManager.UsageMode == LicenseUsageMode.Designtime)
+                {
+                    if (string.IsNullOrEmpty(base.Text) || base.Text.Trim().Length == 0) return 0.0;
+
+                    // Пытаемся распарсить безопасно
+                    double.TryParse(base.Text.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out double res);
+                    return res;
+                }
+
                 try
                 {
                     return double.Parse(base.Text, Xml.DoubleFormat);
@@ -52,6 +38,29 @@ namespace Common
             set
             {
                 base.Text = value.ToString("#0.#");
+            }
+        }
+
+        public event EventHandler EnterPressed;
+
+        public NumericBox()
+        {
+            base.KeyPress += NumericBox_KeyPress;
+        }
+
+        private void NumericBox_KeyPress(object sender, KeyPressEventArgs e)
+        {
+            if (e.KeyChar == '.' && !(sender as TextBox).Text.Contains("."))
+            {
+                e.KeyChar = '.';
+            }
+            else if (!char.IsDigit(e.KeyChar) && !char.IsControl(e.KeyChar))
+            {
+                e.Handled = true;
+            }
+            if (e.KeyChar == '\r' && this.EnterPressed != null)
+            {
+                this.EnterPressed(sender, null);
             }
         }
     }

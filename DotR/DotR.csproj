@@ -51,7 +51,7 @@
     <RegisterForComInterop>False</RegisterForComInterop>
     <GenerateSerializationAssemblies>Auto</GenerateSerializationAssemblies>
     <FileAlignment>4096</FileAlignment>
-    <AssemblyName>ODE_Test64</AssemblyName>
+    <AssemblyName>DotR</AssemblyName>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Platform)' == 'GLx86' ">
     <PlatformTarget>x86</PlatformTarget>
@@ -67,7 +67,7 @@
     <RegisterForComInterop>False</RegisterForComInterop>
     <GenerateSerializationAssemblies>Auto</GenerateSerializationAssemblies>
     <FileAlignment>4096</FileAlignment>
-    <AssemblyName>ODE_Test64</AssemblyName>
+    <AssemblyName>DotR</AssemblyName>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|GLx64' ">
     <DefineConstants>DEBUG;TRACE;OGL;OAL</DefineConstants>
@@ -93,6 +93,27 @@
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x86' ">
     <DefineConstants>TRACE;DX9;XA2</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
+    <DebugSymbols>true</DebugSymbols>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE;DX9;XA2</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+    <FileAlignment>4096</FileAlignment>
+    <DebugType>Full</DebugType>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <LangVersion>7.3</LangVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|AnyCPU'">
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE;DX9;XA2</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <FileAlignment>4096</FileAlignment>
+    <DebugType>None</DebugType>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <LangVersion>7.3</LangVersion>
+  </PropertyGroup>
   <ItemGroup>
     <Reference Condition=" '$(Platform)' == 'x86' OR '$(Platform)' == 'x64' " Include="SlimDX" />
     <Reference Include="System" />
@@ -100,14 +121,26 @@
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xml" />
+	<!-- Ссылка для 32-битной сборки -->
+<Reference Include="SlimDX" Condition="'$(Platform)' == 'x86'">
+  <HintPath>C:\Program Files (x86)\SlimDX SDK (January 2012)\Bin\net20\x86\SlimDX.dll</HintPath>
+</Reference>
+<!-- Ссылка для 64-битной сборки -->
+<Reference Include="SlimDX" Condition="'$(Platform)' == 'x64'">
+  <HintPath>C:\Program Files (x86)\SlimDX SDK (January 2012)\Bin\net20\x64\SlimDX.dll</HintPath>
+</Reference>
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Controls\IRenderControl.cs" />
-    <Compile Include="Controls\RenderForm.cs" />
+    <Compile Include="Controls\RenderForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Controls\RenderForm.Designer.cs">
       <DependentUpon>RenderForm.cs</DependentUpon>
     </Compile>
-    <Compile Include="Controls\RenderPanel.cs" />
+    <Compile Include="Controls\RenderPanel.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="Controls\RenderPanel.Designer.cs">
       <DependentUpon>RenderPanel.cs</DependentUpon>
     </Compile>
@@ -126,14 +159,14 @@
     <Compile Include="Renderer\IRawDevice.cs" />
     <Compile Include="Renderer\MeshObject.cs" />
     <Compile Include="Renderer\MyDirect3D.cs" />
-    <Compile Include="Renderer\OGLRenderDevice.cs" />
+    <Compile Include="Renderer\OGLRenderDevice.cs" Condition="'$(Platform)' != 'x86' AND '$(Platform)' != 'x64'" />
     <Compile Include="Renderer\RenderDevice.cs" />
     <Compile Include="Renderer\RenderSystem.cs" />
     <Compile Include="Renderer\SimpleStateManager.cs" />
     <Compile Include="Sound\IEmiUpdater.cs" />
     <Compile Include="Sound\ISound2D.cs" />
     <Compile Include="Sound\ISound3D.cs" />
-    <Compile Include="Sound\OALSoundDevice.cs" />
+    <Compile Include="Sound\OALSoundDevice.cs" Condition="'$(Platform)' != 'x86' AND '$(Platform)' != 'x64'" />
     <Compile Include="Sound\SoundDevice.cs" />
     <Compile Include="Sound\XA2Sound3D.cs" />
     <Compile Include="Sound\SoundManager.cs" />
@@ -144,7 +177,9 @@
     <Compile Include="Math\DoublePoint.cs" />
     <Compile Include="Utilities.cs" />
     <Compile Include="WinFormsExt\WinFormsUt.cs" />
-    <Compile Include="ExceptionHandlerForm.cs" />
+    <Compile Include="ExceptionHandlerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="ExceptionHandlerForm.Designer.cs">
       <DependentUpon>ExceptionHandlerForm.cs</DependentUpon>
     </Compile>
@@ -156,9 +191,6 @@
     <None Include="app.config" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Controls\RenderForm.resx">
-      <DependentUpon>RenderForm.Designer.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="ExceptionHandlerForm.resx">
       <DependentUpon>ExceptionHandlerForm.cs</DependentUpon>
     </EmbeddedResource>

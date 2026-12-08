@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Trancity>
+  <Object>
+    <dir />
+    <name>RemotePlayer</name>
+    <filename>Player.x</filename>
+    <bounding_sphere>
+      <r>3.0</r>
+      <x>6.0</x>
+      <y>0.6</y>
+      <z>3.0</z>
+    </bounding_sphere>
+    <type>0</type> <!-- 0 - objects, 1 - stops, 2- traffic lights, 3 - signals -->
+  </Object>
+</Trancity>

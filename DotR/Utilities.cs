@@ -8,20 +8,40 @@
  */
 using System;
 using System.Reflection;
+using System.IO;
 
 namespace Engine
 {
-    public class Utilities
-    {
-        public readonly static Random Random = new Random();
+	public class Utilities
+	{
+		public readonly static Random Random = new Random();
 
 
 
         /// <summary>
         /// http://www.cyberforum.ru/post6102903.html
         /// </summary>
+        /// <summary>
+        /// Возвращает реальную дату сборки файла (время последнего изменения на диске).
+        /// </summary>
         public static DateTime GetBuildDate(Assembly assembly)
         {
+            try
+            {
+                // ★ Берем реальное время последней записи файла.
+                // Это работает всегда, даже если AssemblyVersion не обновляется.
+                if (!string.IsNullOrEmpty(assembly.Location))
+                {
+                    return File.GetLastWriteTime(assembly.Location);
+                }
+            }
+            catch
+            {
+                // Если файл недоступен (например, запуск из памяти), 
+                // падаем в старый метод ниже.
+            }
+
+            // Старый фолбэк на случай непредвиденных ошибок
             var version = assembly.GetName().Version;
             return new DateTime(2000, 1, 1).AddDays(version.Build).AddSeconds(version.Revision * 2);
         }

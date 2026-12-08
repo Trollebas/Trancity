@@ -1,0 +1,45 @@
+п»їTrancity v0.6.5.1 (x86)
+Build date: 28.10.2026, 14:24:18
+Uses DotR v0.0.0.4 (build date: 27.10.2026, 0:14:10)
+DEBUG: DotR - compiled in this mode
+Running on: Microsoft Windows NT 6.2.9200.0
+Executable path: H:\trancity 0.6.4.4\TrancityPatch-vibecoding\Trancity\bin\x86\Debug\net20
+Date: 28.10.2026
+14:24:19: ModelLoader - Bounding spheres not loaded for ЛиАЗ-6212
+14:24:19: ModelLoader - Bounding spheres not loaded for ПАЗ-32051
+14:24:19: ModelLoader - Bounding spheres not loaded for ЛВС-86 ТП1
+14:24:19: ModelLoader - Bounding spheres not loaded for ЛиАЗ 5256.25II
+14:24:19: ModelLoader - Bounding spheres not loaded for ЛМ-68М СПб ТП2
+14:24:19: ModelLoader - Bounding spheres not loaded for ЛМ-68М СПб ТП2 СМЕ
+14:24:21: Options.Closing - settings saved to options.ini
+14:24:21: EditorLoad - Step 1: Splash shown
+14:24:21: EditorLoad - Step 2: Dir changed
+14:24:21: EditorLoad - Step 2.1: Before new DeviceOptions
+14:24:21: EditorLoad - Step 2.2: After new DeviceOptions
+14:24:21: EditorLoad - Step 2.3: After vSync
+14:24:21: EditorLoad - Step 2.4: After windowed
+14:24:21: EditorLoad - Step 2.5: renderPanel is OK
+14:24:21: EditorLoad - Step 2.6: After windowedX
+14:24:21: EditorLoad - Step 2.7: After windowedY
+14:24:21: EditorLoad - Step 3: DeviceOptions set
+14:24:21: DirectX9 - Direct3D created. Availabale devices (adapters):
+14:24:21: 0 - NVIDIA GeForce GTX 1060 6GB with driver version 32.0.15.6094
+14:24:21: DirectX9 - CreateFlags = Multithreaded, HardwareVertexProcessing
+DEBUG: SlimDX - Debug tracking enabled!
+14:24:21: DirectX9 - Uses adapter with ID 0
+14:24:21: DirectX9 - Uses windowed mode
+14:24:21: DirectX9 - Device created successfully
+14:24:21: DirectX9 - Device: depth=D24S8, zfar=12000, msaa=1
+14:24:21: EditorLoad - Step 4: D3D initialized
+14:24:21: EditorLoad - Step 5: Resized
+14:24:21: EditorLoad - Step 6: Static settings
+14:24:21: EditorLoad - Step 7: Localization applied
+14:24:22: ObjectLoader - Loaded: 4, 3, 2, 1
+14:24:22: Editor.LoadModelList - 'Objects': загружено 4 моделей (индекс 0)
+14:24:22: Editor.LoadModelList - 'Stops': загружено 3 моделей (индекс 1)
+14:24:22: Editor.LoadModelList - 'Svetofors': загружено 2 моделей (индекс 2)
+14:24:22: Editor.LoadModelList - 'Signals': загружено 1 моделей (индекс 3)
+14:24:22: EditorLoad - Step 8: World reset
+14:24:22: EditorLoad - Step 9: ToolBar clicked
+14:24:22: EditorLoad - Step 10: Editor Ready
+14:24:22: EditorLoad - Step 11: All done successfully

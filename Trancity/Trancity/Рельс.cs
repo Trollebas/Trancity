@@ -1,4 +1,4 @@
-﻿using Common;
+using Common;
 using Engine;
 using SlimDX;
 using System;
@@ -6,282 +6,259 @@ using System.Collections;
 
 namespace Trancity
 {
-    public class Рельс : Road
-    {
+	public class Рельс : Road
+	{
+        // ─── Маршрутный замок стрелки ───────────────────────────────
+        private Трамвай _switchOwner = null;
+        private int _ownerCheckTick = 0;
+        public int ОтладочныйИндекс = -1;   // проставляется при загрузке, только для лога
+
+        public bool СтрелкаЗахвачена => _switchOwner != null;
+        public Трамвай ВладелецСтрелки => _switchOwner;
+
+        /// <summary>Нормальное положение ("выбег"): 0, при инверсии — 1.</summary>
+        public int ВеткаПоУмолчанию => стрелки_наоборот ? 1 : 0;
+
+        private string Метка => "#" + ОтладочныйИндекс + " '" + (name ?? "?") + "'";
+
+        private int _следующий_рельс;
+        private bool _записьРазрешена;
+        private int _guardTick;
+
+        public int следующий_рельс
+        {
+            get { return _следующий_рельс; }
+            set
+            {
+                if (_следующий_рельс == value) return;
+                if (!_записьРазрешена)
+                {
+                    int now = Environment.TickCount;
+                    if (now - _guardTick > 1000)   // не чаще раза в секунду на рельс
+                    {
+                        _guardTick = now;
+                        Logger.Log("SwitchGuard",
+                            "DIRECT #" + ОтладочныйИндекс + "  " + _следующий_рельс + " -> " + value
+                            + "\n" + Environment.StackTrace);
+                    }
+                }
+                _следующий_рельс = value;
+            }
+        }
+
+        public class Добавочные_провода : MeshObject, IFromFile, IMatrixObject
+		{
+			private Рельс рельс;
+
+			public string Filename => "box.x";
+
+			public int MatricesCount
+			{
+				get
+				{
+					if (рельс != null && рельс.MatricesCount > 0)
+					{
+						return 1;
+					}
+					return 0;
+				}
+			}
+
+			public DoublePoint координаты => рельс.НайтиКоординаты(расстояние, 0.0);
+
+			public double направление => рельс.НайтиНаправление(расстояние);
+
+			private double расстояние => Math.Max(рельс.Длина - рельс.расстояние_добавочных_проводов, 0.1);
+
+
+			public Добавочные_провода(Рельс рельс)
+			{
+				this.рельс = рельс;
+			}
+
+			public Matrix GetMatrix(int index)
+			{
+				return Matrix.Scaling(0.5f, 0.5f, 0.5f) * Matrix.RotationY(0f - (float)направление) * Matrix.Translation((float)координаты.x, (float)высота_контактной_сети + 0.05f, (float)координаты.y);
+			}
+		}
+
+        public override void InvalidateMatrixCache()
+        {
+            base.InvalidateMatrixCache();   // чистим поля Road
+            matrices_count = -1;
+            _matrixCache = null;
+            _cachedLength = -1;
+            _cachedParts = -1;
+            _cachedPo = false;
+            _cachedProto = false;
+            _cachedMapMode = false;
+        }
+
         private int mesh_num_parts;
+        private Matrix[] _matrixCache;
+        private Matrix _emptyMatrix = default(Matrix);
+        private int _matrixCacheCount = -1;
+        private double _cachedLength = -1;
+        private int _cachedParts = -1;
+        private bool _cachedPo = false;
+        private bool _cachedProto = false;
+        private bool _cachedMapMode = false;
+
         public static double высота_контактной_сети = 5.7;
-        public static double длина_стрелки = 4.0;
-        public Добавочные_провода добавочные_провода;
-        public static double качество_рельсов = 4.0;
-        public int предыдущий_рельс;
-        public double расстояние_добавочных_проводов;
-        public static double расстояние_между_путями = 3.2;
-        public int следующий_рельс;
-        public static double смещение_стрелки = 0.15;
-        public static bool стрелки_наоборот;
 
-        public Рельс(double начало_x, double начало_y, double конец_x, double конец_y, double направление, bool прямой) : base(начало_x, начало_y, конец_x, конец_y, направление, прямой, расстояние_между_путями, расстояние_между_путями)
+		public static double длина_стрелки = 3.0;
+
+		public Добавочные_провода добавочные_провода;
+
+		public static double качество_рельсов = 4.0;
+
+		public int предыдущий_рельс;
+
+		public double расстояние_добавочных_проводов;
+
+		public static double расстояние_между_путями = 3.2;
+
+		//public int следующий_рельс;
+
+		public static double смещение_стрелки = 0.15;
+
+		public static bool стрелки_наоборот;
+
+        private bool ЕстьОси(Трамвай т)
         {
-            this.расстояние_добавочных_проводов = 14.0;
-            this.mesh_num_parts = 1;
-            this.добавочные_провода = new Добавочные_провода(this);
+            if (т == null) return false;
+            var оси = т.все_оси;
+            for (int i = 0; i < оси.Length; i++)
+                if (оси[i] != null && оси[i].текущий_рельс == this) return true;
+            return false;
         }
 
-        public Рельс(double начало_x, double начало_y, double конец_x, double конец_y, double направление_0, double направление_1) : base(начало_x, начало_y, конец_x, конец_y, направление_0, направление_1, расстояние_между_путями, расстояние_между_путями)
+        /// <summary>
+        /// Физическая установка ветки + синхронизация крестовины.
+        /// Пишет и логирует ТОЛЬКО при реальном изменении.
+        /// </summary>
+        public void ПеревестиСтрелку(int index)
         {
-            this.расстояние_добавочных_проводов = 14.0;
-            this.mesh_num_parts = 1;
-            this.добавочные_провода = new Добавочные_провода(this);
+            if (следующие_рельсы == null || index < 0 || index >= следующие_рельсы.Length) return;
+            if (следующий_рельс == index) return;
+
+            _записьРазрешена = true;
+            следующий_рельс = index;
+            _записьРазрешена = false;
+
+            InvalidateMatrixCache();
+            Logger.Log("Switch", "SET " + Метка + " -> b" + index);
+
+            if (соседние_рельсы == null) return;
+            Рельс цель = следующие_рельсы[index];
+            foreach (var r in соседние_рельсы)
+            {
+                if (r == null || r == this || r.следующие_рельсы == null) continue;
+                for (int k = 0; k < r.следующие_рельсы.Length; k++)
+                    if (r.следующие_рельсы[k] == цель)
+                    {
+                        if (r.следующий_рельс != k)
+                        {
+                            r._записьРазрешена = true;
+                            r.следующий_рельс = k;
+                            r._записьРазрешена = false;
+                            r.InvalidateMatrixCache();
+                            Logger.Log("Switch", "SET " + r.Метка + " -> b" + k + " (крестовина)");
+                        }
+                        break;
+                    }
+            }
         }
 
-        public override Matrix GetMatrix(int index)
+        /// <summary>
+        /// Захват стрелки под свой маршрут. true — стрелка наша и стоит как надо.
+        /// Повторные вызовы владельцем бесплатны и ничего не пишут.
+        /// </summary>
+        public bool ЗахватитьСтрелку(Трамвай кто, int ветка)
         {
-            //        	if ((!MainForm.in_editor) && (matrixes[index] != Matrix.Identity)) return matrixes[index];
-            if ((!MainForm.in_editor) && (matrixes[index] != MyMatrix.Zero)) return matrixes[index];
-            //			if (!MainForm.in_editor) return Matrix.Identity;
-            bool flag = false;
-            //            bool flag2 = false;
-            if (index >= this.mesh_num_parts)
+            if (кто == null) return false;
+            if (следующие_рельсы == null || ветка < 0 || ветка >= следующие_рельсы.Length) return false;
+
+            if (_switchOwner != null && _switchOwner != кто)
             {
-                index -= this.mesh_num_parts;
-                flag = true;
+                // Владелец мог исчезнуть (перестановка, телепорт, удаление) — раз в 0.5 с проверяем.
+                int now = Environment.TickCount;
+                if (now - _ownerCheckTick > 500)
+                {
+                    _ownerCheckTick = now;
+                    if (!ЕстьОси(_switchOwner)) ОсвободитьСтрелку("владелец покинул рельс");
+                }
+                if (_switchOwner != null && _switchOwner != кто) return false;   // занято — ждём
             }
-            //            if (index >= this.mesh_num_parts)
-            //            {
-            //                index -= this.mesh_num_parts;
-            //                flag2 = true;
-            //            }
-            double num = flag ? -0.762 : 0.762;
-            double num2 = flag ? -0.762 : 0.762;
-            //            if (flag2)
-            //            {
-            //                num = 0.0;
-            //                num2 = 0.0;
-            //            }
-            double num3 = 0.05;//flag2 ? высота_контактной_сети : 0.05;
-            double num4 = num3;
-            double num5 = 1.5;//flag2 ? 0.3 : 1.5;
-            if (MyDirect3D.карта)
-            {
-                num5 *= 10.0;
-            }
-            double num6 = (base.Длина * index) / ((double)this.mesh_num_parts);
-            double num7 = (base.Длина * (index + 1)) / ((double)this.mesh_num_parts);
-            if ((base.высота[0] != base.высота[1]) && !base.кривая)
-            {
-                if (index <= (this.mesh_num_parts / 2))
-                {
-                    num6 = (((base.Длина * 2.0) / 10.0) * index) / ((double)(this.mesh_num_parts / 2));
-                }
-                else
-                {
-                    num6 = ((base.Длина * 8.0) / 10.0) + ((((base.Длина * 2.0) / 10.0) * ((index - (this.mesh_num_parts / 2)) - 1)) / ((double)(this.mesh_num_parts / 2)));
-                }
-                if ((index + 1) <= (this.mesh_num_parts / 2))
-                {
-                    num7 = (((base.Длина * 2.0) / 10.0) * (index + 1)) / ((double)(this.mesh_num_parts / 2));
-                }
-                else
-                {
-                    num7 = ((base.Длина * 8.0) / 10.0) + ((((base.Длина * 2.0) / 10.0) * (index - (this.mesh_num_parts / 2))) / ((double)(this.mesh_num_parts / 2)));
-                }
-            }
-            num3 += base.НайтиВысоту(num6);
-            num4 += base.НайтиВысоту(num7);
-            //            if (!flag2)
-            //            {
-            if (this.стрелка_пошёрстная && (index == 0))
-            {
-                num7 = длина_стрелки;
-                if ((flag && (this == this.предыдущие_рельсы[this.предыдущий_рельс].следующие_рельсы[0])) && ((this.предыдущие_рельсы[this.предыдущий_рельс].следующий_рельс != 0) && this.предыдущие_рельсы[this.предыдущий_рельс].следующие_рельсы[1].кривая))
-                {
-                    num += смещение_стрелки;
-                }
-                if ((!flag && (this == this.предыдущие_рельсы[this.предыдущий_рельс].следующие_рельсы[1])) && ((this.предыдущие_рельсы[this.предыдущий_рельс].следующий_рельс != 1) && this.предыдущие_рельсы[this.предыдущий_рельс].следующие_рельсы[0].кривая))
-                {
-                    num -= смещение_стрелки;
-                }
-            }
-            else if (this.стрелка_противошёрстная && (index == (this.mesh_num_parts - 1)))
-            {
-                num6 = num7 - длина_стрелки;
-            }
-            else
-            {
-                if (this.стрелка_пошёрстная && !this.стрелка_противошёрстная)
-                {
-                    num6 = длина_стрелки + (((base.Длина - длина_стрелки) * (index - 1)) / ((double)(this.mesh_num_parts - 1)));
-                    num7 = длина_стрелки + (((base.Длина - длина_стрелки) * index) / ((double)(this.mesh_num_parts - 1)));
-                }
-                if (!this.стрелка_пошёрстная && this.стрелка_противошёрстная)
-                {
-                    num6 = ((base.Длина - длина_стрелки) * index) / ((double)(this.mesh_num_parts - 1));
-                    num7 = ((base.Длина - длина_стрелки) * (index + 1)) / ((double)(this.mesh_num_parts - 1));
-                }
-                if (this.стрелка_пошёрстная && this.стрелка_противошёрстная)
-                {
-                    num6 = длина_стрелки + (((base.Длина - (2.0 * длина_стрелки)) * (index - 1)) / ((double)(this.mesh_num_parts - 2)));
-                    num7 = длина_стрелки + (((base.Длина - (2.0 * длина_стрелки)) * index) / ((double)(this.mesh_num_parts - 2)));
-                }
-            }
-            //            }
-            DoublePoint point = base.НайтиКоординаты(num6, num);
-            DoublePoint point3 = base.НайтиКоординаты(num7, num2) - point;
-            double num8 = point3.Modulus;
-            double num9 = point3.Angle;
-            float y = ((float)num5) / 2f;
-            Matrix matrix = new Matrix();
-            matrix.M11 = 1f;
-            matrix.M12 = ((float)(num4 - num3)) / y;
-            matrix.M22 = 1f;
-            matrix.M33 = 1f;
-            matrix.M44 = 1f;
-            return (((matrix * Matrix.Scaling((float)num8, y, (float)num5)) * Matrix.RotationY(-((float)num9))) * Matrix.Translation((float)point.x, (float)num3, (float)point.y));
+
+            _switchOwner = кто;
+            ПеревестиСтрелку(ветка);
+            return true;
         }
 
-        public override void ОбновитьСледующиеДороги(Road[] дороги)
+        /// <summary>Снятие замыкания и возврат в нормальное положение.</summary>
+        public void ОсвободитьСтрелку(string причина = "проследована")
         {
-            ArrayList list = new ArrayList();
-            ArrayList list2 = new ArrayList();
-            ArrayList list3 = new ArrayList();
-            foreach (Road дорога in дороги)
-            {
-                //if ((дорога != this) && (дорога is Рельс))
-                if ((дорога == this) || (!(дорога is Рельс))) continue;
-                //{
-                DoublePoint point = дорога.концы[0] - base.концы[1];
-                if ((point.Modulus < 0.01) && ((Math.Abs((double)((дорога.направления[0] - base.направления[1]) + Math.PI)) < 0.0001) || (Math.Abs((double)((дорога.направления[0] - base.направления[1]) - Math.PI)) < 0.0001)))
-                {
-                    if ((list.Count > 0) && (дорога.СтепеньПоворота0 < ((Рельс)list[0]).СтепеньПоворота0))
-                    {
-                        list.Insert(0, дорога);
-                    }
-                    else
-                    {
-                        list.Add(дорога);
-                    }
-                }
-                DoublePoint point2 = дорога.концы[1] - base.концы[0];
-                if ((point2.Modulus < 0.01) && ((Math.Abs((double)((дорога.направления[1] - base.направления[0]) + Math.PI)) < 0.0001) || (Math.Abs((double)((дорога.направления[1] - base.направления[0]) - Math.PI)) < 0.0001)))
-                {
-                    if ((list2.Count > 0) && (дорога.СтепеньПоворота1 > ((Рельс)list2[0]).СтепеньПоворота1))
-                    {
-                        list2.Insert(0, дорога);
-                    }
-                    else
-                    {
-                        list2.Add(дорога);
-                    }
-                }
-                DoublePoint point3 = дорога.концы[1] - base.концы[1];
-                if ((point3.Modulus < 0.01) && (((Math.Abs((double)(дорога.направления[1] - base.направления[1])) < 0.0001) || (Math.Abs((double)((дорога.направления[1] - base.направления[1]) + (Math.PI * 2.0))) < 0.0001)) || (Math.Abs((double)((дорога.направления[1] - base.направления[1]) - (Math.PI * 2.0))) < 0.0001)))
-                {
-                    list3.Add(дорога);
-                }
-                //}
-            }
-            base.следующиеДороги = (Рельс[])list.ToArray(typeof(Рельс));
-            base.предыдущиеДороги = (Рельс[])list2.ToArray(typeof(Рельс));
-            base.соседниеДороги = (Рельс[])list3.ToArray(typeof(Рельс));
+            if (_switchOwner == null) return;
+            _switchOwner = null;
+            int def = ВеткаПоУмолчанию;
+            if (следующие_рельсы == null || def >= следующие_рельсы.Length) def = 0;
+            Logger.Log("Switch", "RESET " + Метка + " -> b" + def + " (" + причина + ")");
+            ПеревестиСтрелку(def);
         }
 
-        /*public override string Filename
-        {
-            get
-            {
-                return "рельс.x";
-            }
-        }*/
 
         public override int MatricesCount
         {
             get
             {
-                if ((matrices_count != -1) && (((Math.Abs(col - Game.col) > 1) || (Math.Abs(row - Game.row) > 1)))) return 0;
-                /*if (!MyDirect3D.карта)
+                if (bounding_sphere != null && !MyDirect3D.SphereInFrustum(bounding_sphere))
+                    return 0;
+
+                if (кривая)
                 {
-                    DoublePoint point = base.НайтиКоординаты(0.0, 0.0);
-                    DoublePoint point2 = base.НайтиКоординаты(base.Длина, 0.0);
-                    DoublePoint point3 = new DoublePoint(point.x - MyDirect3D.Camera_Position.x, point.y - MyDirect3D.Camera_Position.z);
-                    if (point3.модуль > (250.0 + base.Длина))
+                    mesh_num_parts = (int)(Длина / АбсолютныйРадиус * 22.0 / качество_рельсов);
+
+                    if (MainForm.in_editor
+                        && предыдущие_рельсы.Length == 0
+                        && следующие_рельсы.Length == 0
+                        && mesh_num_parts > 6)
                     {
-                        DoublePoint point4 = new DoublePoint(point2.x - MyDirect3D.Camera_Position.x, point2.y - MyDirect3D.Camera_Position.z);
-                        if (point4.модуль > (250.0 + base.Длина))
-                        {
-                            return 0;
-                        }
+                        mesh_num_parts = 6;
                     }
-                }*/
-                if (base.bounding_sphere != null)
-                {
-                    if (!MyDirect3D.SphereInFrustum(bounding_sphere)) return 0;
+
+                    if (mesh_num_parts > 200) mesh_num_parts = 200;
+                    if (mesh_num_parts < 5) mesh_num_parts = 5;
                 }
-                if (matrices_count != -1) return matrices_count;
-                if (base.кривая)
+                else if (высота[0] != высота[1])
                 {
-                    this.mesh_num_parts = (int)(((base.Длина / base.АбсолютныйРадиус) * 22.0) / качество_рельсов);
-                    if (this.mesh_num_parts > 200)
-                    {
-                        this.mesh_num_parts = 200;
-                    }
-                    if (this.mesh_num_parts < 5)
-                    {
-                        this.mesh_num_parts = 5;
-                    }
-                }
-                else if (base.высота[0] != base.высота[1])
-                {
-                    this.mesh_num_parts = (((int)(((base.Длина * 2.0) / 10.0) / качество_рельсов)) * 2) + 1;
+                    mesh_num_parts = (int)(Длина * 2.0 / 10.0 / качество_рельсов) * 2 + 1;
                 }
                 else
                 {
-                    this.mesh_num_parts = 1;
-                    if (this.стрелка_пошёрстная)
-                    {
-                        this.mesh_num_parts++;
-                    }
-                    if (this.стрелка_противошёрстная)
-                    {
-                        this.mesh_num_parts++;
-                    }
+                    mesh_num_parts = 1;
+                    if (стрелка_пошёрстная) mesh_num_parts++;
+                    if (стрелка_противошёрстная) mesh_num_parts++;
                 }
-                //                if (!MyDirect3D.вид_сверху)
-                //                {
-                //                    return (this.mesh_num_parts * 3);
-                //                }
-                return (this.mesh_num_parts * 2);
+                return mesh_num_parts * 2;
             }
         }
 
-        public Рельс[] предыдущие_рельсы
-        {
-            get
-            {
-                return (Рельс[])base.предыдущиеДороги;
-            }
-        }
 
-        public Рельс[] следующие_рельсы
-        {
-            get
-            {
-                return (Рельс[])base.следующиеДороги;
-            }
-        }
+        public Рельс[] предыдущие_рельсы => (Рельс[])предыдущиеДороги;
 
-        public Рельс[] соседние_рельсы
-        {
-            get
-            {
-                return (Рельс[])base.соседниеДороги;
-            }
-        }
+		public Рельс[] следующие_рельсы => (Рельс[])следующиеДороги;
+
+		public Рельс[] соседние_рельсы => (Рельс[])соседниеДороги;
 
         public bool стрелка_пошёрстная
         {
             get
             {
-                return ((this.предыдущие_рельсы.Length > 0) && (this.предыдущие_рельсы[this.предыдущий_рельс].следующие_рельсы.Length > 1));
+                if (предыдущие_рельсы.Length == 0) return false;
+                int i = предыдущий_рельс;
+                if (i < 0 || i >= предыдущие_рельсы.Length) i = 0;
+                return предыдущие_рельсы[i].следующие_рельсы.Length > 1;
             }
         }
 
@@ -289,69 +266,296 @@ namespace Trancity
         {
             get
             {
-                return ((this.следующие_рельсы.Length > 0) && (this.следующие_рельсы[this.следующий_рельс].предыдущие_рельсы.Length > 1));
+                if (следующие_рельсы.Length == 0) return false;
+                int i = следующий_рельс;
+                if (i < 0 || i >= следующие_рельсы.Length) i = 0;   // ← сейчас тут IndexOutOfRange
+                return следующие_рельсы[i].предыдущие_рельсы.Length > 1;
             }
         }
 
-        public class Добавочные_провода : MeshObject, MeshObject.IFromFile, IMatrixObject//, IVector
+        public Рельс(double начало_x, double начало_y, double конец_x, double конец_y, double направление, bool прямой)
+			: base(начало_x, начало_y, конец_x, конец_y, направление, прямой, расстояние_между_путями, расстояние_между_путями)
+		{
+            // ★ Если направления битые — вычислим из геометрии.
+            if (double.IsNaN(направления[0]) || double.IsInfinity(направления[0]))
+                направления[0] = (концы[1] - концы[0]).Angle;
+            if (double.IsNaN(направления[1]) || double.IsInfinity(направления[1]))
+                направления[1] = направления[0] + Math.PI;
+            
+            расстояние_добавочных_проводов = 14.0;
+			mesh_num_parts = 1;
+			добавочные_провода = new Добавочные_провода(this);
+		}
+
+		public Рельс(double начало_x, double начало_y, double конец_x, double конец_y, double направление_0, double направление_1)
+			: base(начало_x, начало_y, конец_x, конец_y, направление_0, направление_1, расстояние_между_путями, расстояние_между_путями)
+		{
+            // ★ Если направления битые — вычислим из геометрии.
+            if (double.IsNaN(направления[0]) || double.IsInfinity(направления[0]))
+                направления[0] = (концы[1] - концы[0]).Angle;
+            if (double.IsNaN(направления[1]) || double.IsInfinity(направления[1]))
+                направления[1] = направления[0] + Math.PI;
+
+            расстояние_добавочных_проводов = 14.0;
+			mesh_num_parts = 1;
+			добавочные_провода = new Добавочные_провода(this);
+		}
+
+
+        public override Matrix GetMatrix(int index)
         {
-            private Рельс рельс;
-
-            public Добавочные_провода(Рельс рельс)
+            try
             {
-                this.рельс = рельс;
+                // Игровой путь: готовая матрица из CreateCustomMesh.
+                if (!MainForm.in_editor && matrixes != null && index < matrixes.Length
+                && matrixes[index] != MyMatrix.Zero)
+            {
+                return matrixes[index];
             }
 
-            public Matrix GetMatrix(int index)
+            int count = MatricesCount;
+            if (count <= 0) return MyMatrix.Zero;
+
+            // Подпись состояния: если что-то из этого поменялось — пересобираем кэш.
+            // Пересоздаём массив, если размер изменился. Это автоматически
+            // сбрасывает кэш, когда у рельса поменялась длина/радиус/наличие стрелки.
+            bool signatureChanged = _matrixCache == null || _matrixCacheCount != count || _cachedLength != Длина || _cachedParts != mesh_num_parts || _cachedPo != стрелка_пошёрстная || _cachedProto != стрелка_противошёрстная || _cachedMapMode != MyDirect3D.карта;
+
+            if (signatureChanged)
             {
-                Matrix matrix = Matrix.Scaling(0.5f, 0.5f, 0.5f) * Matrix.RotationY(-((float)this.направление));
-                return (matrix * Matrix.Translation((float)координаты.x, ((float)Рельс.высота_контактной_сети) + 0.05f, (float)координаты.y));
+                _matrixCache = new Matrix[count];
+                for (int i = 0; i < count; i++) _matrixCache[i] = MyMatrix.Zero;
+                _matrixCacheCount = count;
+                _cachedLength = Длина;
+                _cachedParts = mesh_num_parts;
+                _cachedPo = стрелка_пошёрстная;
+                _cachedProto = стрелка_противошёрстная;
+                _cachedMapMode = MyDirect3D.карта;
             }
 
-            public string Filename
+            if (index < 0 || index >= count) return MyMatrix.Zero;
+            if (_matrixCache[index] != MyMatrix.Zero) return _matrixCache[index];
+
+            // ВАЖНО: сохраняем по исходному индексу, а не по модифицированному.
+            int originalIndex = index;
+
+            bool flag = false;
+            if (index >= mesh_num_parts)
             {
-                get
+                index -= mesh_num_parts;
+                flag = true;
+            }
+            double num = (flag ? (-0.762) : 0.762);
+            double отклонение = (flag ? (-0.762) : 0.762);
+            double num2 = 0.05;
+            double num3 = num2;
+            double num4 = 1.5;
+            if (MyDirect3D.карта) num4 *= 10.0;
+            double расстояние = Длина * (double)index / (double)mesh_num_parts;
+            double num5 = Длина * (double)(index + 1) / (double)mesh_num_parts;
+            if (высота[0] != высота[1] && !кривая)
+            {
+                расстояние = ((index > mesh_num_parts / 2) ? (Длина * 8.0 / 10.0 + Длина * 2.0 / 10.0 * (double)(index - mesh_num_parts / 2 - 1) / (double)(mesh_num_parts / 2)) : (Длина * 2.0 / 10.0 * (double)index / (double)(mesh_num_parts / 2)));
+                num5 = ((index + 1 > mesh_num_parts / 2) ? (Длина * 8.0 / 10.0 + Длина * 2.0 / 10.0 * (double)(index - mesh_num_parts / 2) / (double)(mesh_num_parts / 2)) : (Длина * 2.0 / 10.0 * (double)(index + 1) / (double)(mesh_num_parts / 2)));
+            }
+            num2 += НайтиВысоту(расстояние);
+            num3 += НайтиВысоту(num5);
+            if (стрелка_пошёрстная && index == 0)
+            {
+                num5 = длина_стрелки;
+                if (flag && this == предыдущие_рельсы[предыдущий_рельс].следующие_рельсы[0]
+                    && предыдущие_рельсы[предыдущий_рельс].следующий_рельс != 0
+                    && предыдущие_рельсы[предыдущий_рельс].следующие_рельсы[1].кривая)
+                    num += смещение_стрелки;
+                if (!flag && this == предыдущие_рельсы[предыдущий_рельс].следующие_рельсы[1]
+                    && предыдущие_рельсы[предыдущий_рельс].следующий_рельс != 1
+                    && предыдущие_рельсы[предыдущий_рельс].следующие_рельсы[0].кривая)
+                    num -= смещение_стрелки;
+            }
+            else if (стрелка_противошёрстная && index == mesh_num_parts - 1)
+            {
+                расстояние = num5 - длина_стрелки;
+            }
+            else
+            {
+                if (стрелка_пошёрстная && !стрелка_противошёрстная)
                 {
-                    return "box.x";
+                    расстояние = длина_стрелки + (Длина - длина_стрелки) * (double)(index - 1) / (double)(mesh_num_parts - 1);
+                    num5 = длина_стрелки + (Длина - длина_стрелки) * (double)index / (double)(mesh_num_parts - 1);
+                }
+                if (!стрелка_пошёрстная && стрелка_противошёрстная)
+                {
+                    расстояние = (Длина - длина_стрелки) * (double)index / (double)(mesh_num_parts - 1);
+                    num5 = (Длина - длина_стрелки) * (double)(index + 1) / (double)(mesh_num_parts - 1);
+                }
+                if (стрелка_пошёрстная && стрелка_противошёрстная)
+                {
+                    расстояние = длина_стрелки + (Длина - 2.0 * длина_стрелки) * (double)(index - 1) / (double)(mesh_num_parts - 2);
+                    num5 = длина_стрелки + (Длина - 2.0 * длина_стрелки) * (double)index / (double)(mesh_num_parts - 2);
                 }
             }
-
-            public int MatricesCount
-            {
-                get
-                {
-                    if ((this.рельс != null) && (this.рельс.MatricesCount > 0))
-                    {
-                        return 1;
-                    }
-                    return 0;
-                }
+            DoublePoint doublePoint = НайтиКоординаты(расстояние, num);
+            DoublePoint doublePoint2 = НайтиКоординаты(num5, отклонение) - doublePoint;
+            double modulus = doublePoint2.Modulus;
+            double angle = doublePoint2.Angle;
+            float num6 = (float)num4 / 2f;
+            Matrix matrix = default(Matrix);
+            matrix.M11 = 1f;
+            matrix.M12 = (float)(num3 - num2) / num6;
+            matrix.M22 = 1f;
+            matrix.M33 = 1f;
+            matrix.M44 = 1f;
+            Matrix result = matrix * Matrix.Scaling((float)modulus, num6, (float)num4)
+                          * Matrix.RotationY(0f - (float)angle)
+                          * Matrix.Translation((float)doublePoint.x, (float)num2, (float)doublePoint.y);
+            _matrixCache[originalIndex] = result;
+            return result;
             }
-
-            public DoublePoint координаты
+            catch (Exception ex)
             {
-                get
+                // ★ Если внутри родился NaN — отдаём пустую матрицу, сплайн просто
+                //   не рисуется в этом кадре. Логируем один раз на дорогу.
+                if (!_getMatrixErrorLogged)
                 {
-                    return this.рельс.НайтиКоординаты(this.расстояние, 0.0);
+                    _getMatrixErrorLogged = true;
+                    Logger.Log("Road.GetMatrix",
+                        "name=" + (name ?? "?") +
+                        " isRail=" + (this is Рельс) +
+                        " p0=(" + концы[0].x + "," + концы[0].y + ")" +
+                        " p1=(" + концы[1].x + "," + концы[1].y + ")" +
+                        " curve=" + кривая +
+                        " r=" + структура.радиус +
+                        " len0=" + структура.длина0 +
+                        " len1=" + структура.длина1 +
+                        " ex=" + ex.Message);
                 }
-            }
-
-            public double направление
-            {
-                get
-                {
-                    return this.рельс.НайтиНаправление(this.расстояние);
-                }
-            }
-
-            private double расстояние
-            {
-                get
-                {
-                    return Math.Max(this.рельс.Длина - this.рельс.расстояние_добавочных_проводов, 0.1);
-                }
+                return MyMatrix.Zero;
             }
         }
-    }
-}
 
+
+
+        //public override Matrix GetMatrix(int index)
+        //{
+        //	if (!MainForm.in_editor && matrixes[index] != MyMatrix.Zero)
+        //	{
+        //		return matrixes[index];
+        //	}
+        //	bool flag = false;
+        //	if (index >= mesh_num_parts)
+        //	{
+        //		index -= mesh_num_parts;
+        //		flag = true;
+        //	}
+        //	double num = (flag ? (-0.762) : 0.762);
+        //	double отклонение = (flag ? (-0.762) : 0.762);
+        //	double num2 = 0.05;
+        //	double num3 = num2;
+        //    double num4 = MainForm.in_editor ? 1.8 : 1.5;
+        //    if (MyDirect3D.карта) num4 *= 10.0;
+        //    {
+        //		num4 *= 10.0;
+        //	}
+        //	double расстояние = base.Длина * (double)index / (double)mesh_num_parts;
+        //	double num5 = base.Длина * (double)(index + 1) / (double)mesh_num_parts;
+        //	if (высота[0] != высота[1] && !кривая)
+        //	{
+        //		расстояние = ((index > mesh_num_parts / 2) ? (base.Длина * 8.0 / 10.0 + base.Длина * 2.0 / 10.0 * (double)(index - mesh_num_parts / 2 - 1) / (double)(mesh_num_parts / 2)) : (base.Длина * 2.0 / 10.0 * (double)index / (double)(mesh_num_parts / 2)));
+        //		num5 = ((index + 1 > mesh_num_parts / 2) ? (base.Длина * 8.0 / 10.0 + base.Длина * 2.0 / 10.0 * (double)(index - mesh_num_parts / 2) / (double)(mesh_num_parts / 2)) : (base.Длина * 2.0 / 10.0 * (double)(index + 1) / (double)(mesh_num_parts / 2)));
+        //	}
+        //	num2 += НайтиВысоту(расстояние);
+        //	num3 += НайтиВысоту(num5);
+        //	if (стрелка_пошёрстная && index == 0)
+        //	{
+        //		num5 = длина_стрелки;
+        //		if (flag && this == предыдущие_рельсы[предыдущий_рельс].следующие_рельсы[0] && предыдущие_рельсы[предыдущий_рельс].следующий_рельс != 0 && предыдущие_рельсы[предыдущий_рельс].следующие_рельсы[1].кривая)
+        //		{
+        //			num += смещение_стрелки;
+        //		}
+        //		if (!flag && this == предыдущие_рельсы[предыдущий_рельс].следующие_рельсы[1] && предыдущие_рельсы[предыдущий_рельс].следующий_рельс != 1 && предыдущие_рельсы[предыдущий_рельс].следующие_рельсы[0].кривая)
+        //		{
+        //			num -= смещение_стрелки;
+        //		}
+        //	}
+        //	else if (стрелка_противошёрстная && index == mesh_num_parts - 1)
+        //	{
+        //		расстояние = num5 - длина_стрелки;
+        //	}
+        //	else
+        //	{
+        //		if (стрелка_пошёрстная && !стрелка_противошёрстная)
+        //		{
+        //			расстояние = длина_стрелки + (base.Длина - длина_стрелки) * (double)(index - 1) / (double)(mesh_num_parts - 1);
+        //			num5 = длина_стрелки + (base.Длина - длина_стрелки) * (double)index / (double)(mesh_num_parts - 1);
+        //		}
+        //		if (!стрелка_пошёрстная && стрелка_противошёрстная)
+        //		{
+        //			расстояние = (base.Длина - длина_стрелки) * (double)index / (double)(mesh_num_parts - 1);
+        //			num5 = (base.Длина - длина_стрелки) * (double)(index + 1) / (double)(mesh_num_parts - 1);
+        //		}
+        //		if (стрелка_пошёрстная && стрелка_противошёрстная)
+        //		{
+        //			расстояние = длина_стрелки + (base.Длина - 2.0 * длина_стрелки) * (double)(index - 1) / (double)(mesh_num_parts - 2);
+        //			num5 = длина_стрелки + (base.Длина - 2.0 * длина_стрелки) * (double)index / (double)(mesh_num_parts - 2);
+        //		}
+        //	}
+        //DoublePoint doublePoint = НайтиКоординаты(расстояние, num);
+        //	DoublePoint doublePoint2 = НайтиКоординаты(num5, отклонение) - doublePoint;
+        //	double modulus = doublePoint2.Modulus;
+        //	double angle = doublePoint2.Angle;
+        //	float num6 = (float)num4 / 2f;
+        //	Matrix matrix = default(Matrix);
+        //	matrix.M11 = 1f;
+        //	matrix.M12 = (float)(num3 - num2) / num6;
+        //	matrix.M22 = 1f;
+        //	matrix.M33 = 1f;
+        //	matrix.M44 = 1f;
+        //	return matrix * Matrix.Scaling((float)modulus, num6, (float)num4) * Matrix.RotationY(0f - (float)angle) * Matrix.Translation((float)doublePoint.x, (float)num2, (float)doublePoint.y);
+        //}
+
+        public override void ОбновитьСледующиеДороги(Road[] дороги)
+		{
+			ArrayList arrayList = new ArrayList();
+			ArrayList arrayList2 = new ArrayList();
+			ArrayList arrayList3 = new ArrayList();
+			foreach (Road road in дороги)
+			{
+				if (road == this || !(road is Рельс))
+				{
+					continue;
+				}
+				if ((road.концы[0] - концы[1]).Modulus < 0.01 && (Math.Abs(road.направления[0] - направления[1] + Math.PI) < 0.0001 || Math.Abs(road.направления[0] - направления[1] - Math.PI) < 0.0001))
+				{
+					if (arrayList.Count > 0 && road.СтепеньПоворота0 < ((Рельс)arrayList[0]).СтепеньПоворота0)
+					{
+						arrayList.Insert(0, road);
+					}
+					else
+					{
+						arrayList.Add(road);
+					}
+				}
+				if ((road.концы[1] - концы[0]).Modulus < 0.01 && (Math.Abs(road.направления[1] - направления[0] + Math.PI) < 0.0001 || Math.Abs(road.направления[1] - направления[0] - Math.PI) < 0.0001))
+				{
+					if (arrayList2.Count > 0 && road.СтепеньПоворота1 > ((Рельс)arrayList2[0]).СтепеньПоворота1)
+					{
+						arrayList2.Insert(0, road);
+					}
+					else
+					{
+						arrayList2.Add(road);
+					}
+				}
+				if ((road.концы[1] - концы[1]).Modulus < 0.01 && (Math.Abs(road.направления[1] - направления[1]) < 0.0001 || Math.Abs(road.направления[1] - направления[1] + Math.PI * 2.0) < 0.0001 || Math.Abs(road.направления[1] - направления[1] - Math.PI * 2.0) < 0.0001))
+				{
+					arrayList3.Add(road);
+				}
+			}
+			следующиеДороги = (Рельс[])arrayList.ToArray(typeof(Рельс));
+			предыдущиеДороги = (Рельс[])arrayList2.ToArray(typeof(Рельс));
+			соседниеДороги = (Рельс[])arrayList3.ToArray(typeof(Рельс));
+
+           
+    }
+	}
+}

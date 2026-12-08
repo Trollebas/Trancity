@@ -54,7 +54,7 @@ namespace ODE_Test
 			this.Continue_Button.Name = "Continue_Button";
 			this.Continue_Button.Size = new System.Drawing.Size(108, 23);
 			this.Continue_Button.TabIndex = 0;
-			this.Continue_Button.Text = "Продолжить";
+			this.Continue_Button.Text = "Continue";
 			this.Continue_Button.UseVisualStyleBackColor = true;
 			// 
 			// Terminate_Button
@@ -65,24 +65,24 @@ namespace ODE_Test
 			this.Terminate_Button.Name = "Terminate_Button";
 			this.Terminate_Button.Size = new System.Drawing.Size(108, 23);
 			this.Terminate_Button.TabIndex = 1;
-			this.Terminate_Button.Text = "Выход";
+			this.Terminate_Button.Text = "Terminate";
 			this.Terminate_Button.UseVisualStyleBackColor = true;
 			// 
 			// Exc_Label
 			// 
 			this.Exc_Label.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
-			| System.Windows.Forms.AnchorStyles.Right)));
+									| System.Windows.Forms.AnchorStyles.Right)));
 			this.Exc_Label.Location = new System.Drawing.Point(12, 9);
 			this.Exc_Label.Name = "Exc_Label";
 			this.Exc_Label.Size = new System.Drawing.Size(552, 26);
 			this.Exc_Label.TabIndex = 2;
-			this.Exc_Label.Text = "Необработанное исключение типа {0} было вызвано {1}!";
+			this.Exc_Label.Text = "Unhandled exception of type {0} was thrown by {1}!";
 			// 
 			// Message_TextBox
 			// 
 			this.Message_TextBox.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-			| System.Windows.Forms.AnchorStyles.Left) 
-			| System.Windows.Forms.AnchorStyles.Right)));
+									| System.Windows.Forms.AnchorStyles.Left) 
+									| System.Windows.Forms.AnchorStyles.Right)));
 			this.Message_TextBox.Location = new System.Drawing.Point(12, 113);
 			this.Message_TextBox.MaxLength = 327670;
 			this.Message_TextBox.Multiline = true;
@@ -97,9 +97,9 @@ namespace ODE_Test
 			this.StackTrace_Label.AutoSize = true;
 			this.StackTrace_Label.Location = new System.Drawing.Point(12, 97);
 			this.StackTrace_Label.Name = "StackTrace_Label";
-			this.StackTrace_Label.Size = new System.Drawing.Size(60, 13);
+			this.StackTrace_Label.Size = new System.Drawing.Size(65, 13);
 			this.StackTrace_Label.TabIndex = 2;
-			this.StackTrace_Label.Text = "Подробно:";
+			this.StackTrace_Label.Text = "Stack trace:";
 			// 
 			// pictureBox1
 			// 
@@ -113,19 +113,19 @@ namespace ODE_Test
 			// ExcName_Label
 			// 
 			this.ExcName_Label.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
-			| System.Windows.Forms.AnchorStyles.Right)));
+									| System.Windows.Forms.AnchorStyles.Right)));
 			this.ExcName_Label.Font = new System.Drawing.Font("Microsoft Sans Serif", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(204)));
 			this.ExcName_Label.Location = new System.Drawing.Point(12, 45);
 			this.ExcName_Label.Name = "ExcName_Label";
 			this.ExcName_Label.Size = new System.Drawing.Size(552, 52);
 			this.ExcName_Label.TabIndex = 2;
-			this.ExcName_Label.Text = "Необработанное исключение типа {0} было вызвано\n{1}!";
+			this.ExcName_Label.Text = "Unhandled exception of type {0} was thrown by \r\n{1}!";
 			// 
 			// ExceptionHandlerForm
 			// 
 			this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
 			this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-			this.ClientSize = new System.Drawing.Size(644, 364);
+			this.ClientSize = new System.Drawing.Size(644, 342);
 			this.ControlBox = false;
 			this.Controls.Add(this.pictureBox1);
 			this.Controls.Add(this.Message_TextBox);
@@ -139,11 +139,10 @@ namespace ODE_Test
 			this.MinimumSize = new System.Drawing.Size(660, 380);
 			this.Name = "ExceptionHandlerForm";
 			this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-			this.Text = "Ого, ошибка!";
+			this.Text = "Ooops!";
 			((System.ComponentModel.ISupportInitialize)(this.pictureBox1)).EndInit();
 			this.ResumeLayout(false);
 			this.PerformLayout();
-
 		}
 		private System.Windows.Forms.Label ExcName_Label;
 		private System.Windows.Forms.PictureBox pictureBox1;

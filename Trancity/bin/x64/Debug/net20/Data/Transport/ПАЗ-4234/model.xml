@@ -1,0 +1,184 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Trancity>
+  <Doors>
+    <door0>
+			<type>0</type>
+			<dir/>
+			<filename>дверь.x</filename>
+			<length>0.387</length>
+			<height>2.286</height>
+			<width>0.031</width>
+		</door0>
+  </Doors>
+  <Model>
+    <Bus>
+      <name>ПАЗ-4234</name>
+      <dir></dir>
+      <filename>32051.x</filename>
+      <tail_count>0</tail_count>
+      <tail_filename />
+      <tail_dist_1 />
+      <tail_dist_2 />
+      <middle_filename />
+				<additions>
+	<addition0>
+<part>0</part>
+<filename>право.x</filename>
+<type>2</type>
+</addition0>
+
+<addition1>
+<part>0</part>
+<filename>лево.x</filename>
+<type>1</type>
+</addition1>
+
+
+
+<addition2>
+<part>0</part>
+<filename>тормоз.x</filename>
+<type>3</type>
+</addition2>					
+		</additions>
+      <door_count>2</door_count>
+      <doors>
+				<door0>
+					<model>0</model>
+					<part>0</part>
+					<x0>1.365</x0>
+					<x1>0.475</x1>
+					<y0>0.597</y0>
+					<y1>2.982</y1>
+					<z0>-1.155</z0>
+					<z1>-1.155</z1>
+					<right>1</right>
+					<index>0</index>
+					<driver>1</driver>
+				</door0>
+	<door1>
+					<model>0</model>
+					<part>0</part>
+					<x0>-3.045</x0>
+					<x1>-3.922</x1>
+					<y0>0.597</y0>
+					<y1>2.982</y1>
+					<z0>-1.155</z0>
+					<z1>-1.155</z1>
+					<right>1</right>
+					<index>1</index>
+					<driver>1</driver>
+				</door1>
+      </doors>
+<steering>
+ <dir />
+ <filename>руль.x</filename>
+ <x>2.98</x>
+ <y>1.81</y>
+ <z>0.83</z>
+ <angle>0.38</angle>
+</steering>
+      <wheel_radius>0.495</wheel_radius>
+      <wheels>
+        <wheel0>
+          <dir></dir>
+          <filename>kp.x</filename>
+          <part>0</part>
+          <x>2.33</x>
+          <y>-1.03</y>
+        </wheel0>
+        <wheel1>
+          <dir></dir>
+          <filename>kt.x</filename>
+          <part>0</part>
+          <x>-2.29</x>
+          <y>-1.03</y>
+        </wheel1>
+      </wheels>
+      <shtangi_dir></shtangi_dir>
+      <shtangi_filename></shtangi_filename>
+      <shtangi_full_length>0</shtangi_full_length>
+      <shtangi_angle_min>0</shtangi_angle_min>
+      <shtangi></shtangi>
+      <narad_pos>
+        <x>3.2</x>
+        <y>1.52</y>
+        <z>1.13</z>
+      </narad_pos>
+<cameras>
+	  <cam0>
+	    <x>2.40</x>
+	    <y>2.22</y>
+	    <z>0.82</z>
+	    <rot_y>0.0</rot_y>
+	    <rot_z>-0.2</rot_z>
+	  </cam0>
+	  <cam1>
+	    <x>2.90</x>
+	    <y>2.20566</y>
+	    <z>1.42413</z>
+	    <rot_y>-3.1</rot_y>
+	    <rot_z>0.0</rot_z>
+	  </cam1>
+	  <cam2>
+	    <x>3.20</x>
+	    <y>2.50944</y>
+	    <z>-0.0422804</z>
+	    <rot_y>3.1415</rot_y>
+	    <rot_z>-0.1</rot_z>
+	  </cam2>
+	  <cam3>
+	    <x>2.90</x>
+	    <y>2.20566</y>
+	    <z>-1.42413</z>
+	    <rot_y>3.1</rot_y>
+	    <rot_z>0.0</rot_z>
+	  </cam3>
+	</cameras>
+<bounding_sphere>
+        <r>8.5</r>
+        <x>3.5</x>
+        <y>1.0</y>
+        <z>0.0</z>
+      </bounding_sphere>
+      <tails_bounding_sphere />
+      <occupied_locations>
+       
+        <location>
+          <x>3.9</x>
+          <y>1.3</y>
+        </location>
+        <location>
+          <x>3.9</x>
+          <y>-1.3</y>
+        </location>
+        <location>
+          <x>1.4</x>
+          <y>1.3</y>
+        </location>
+        <location>
+          <x>1.4</x>
+          <y>-1.3</y>
+        </location>
+        <location>
+          <x>-1.2</x>
+          <y>1.3</y>
+        </location>
+        <location>
+          <x>-1.2</x>
+          <y>-1.3</y>
+        </location>
+        <location>
+          <x>-4.8</x>
+          <y>1.3</y>
+        </location>
+        <location>
+          <x>-4.8</x>
+          <y>-1.3</y>
+        </location>
+      </occupied_locations>
+      <tails_occupied_locations />
+      <control_system>КП_Авто</control_system>
+    </Bus>
+  </Model>
+</Trancity>

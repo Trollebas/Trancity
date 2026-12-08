@@ -1,10 +1,11 @@
-﻿namespace Trancity
+using Engine;
+
+namespace Trancity
 {
-    public interface IVector
-    {
-        Engine.DoublePoint position { get; }
+	public interface IVector
+	{
+		DoublePoint position { get; }
 
-        double direction { get; }
-    }
+		double direction { get; }
+	}
 }
-

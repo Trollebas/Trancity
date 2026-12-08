@@ -1,10 +1,6 @@
-﻿namespace Trancity
+namespace Trancity
 {
-    public abstract class Безрельсовый_Транспорт : Transport
-    {
-        protected Безрельсовый_Транспорт()
-        {
-        }
-    }
+	public abstract class Безрельсовый_Транспорт : Transport
+	{
+	}
 }
-

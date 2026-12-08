@@ -1,12 +1,11 @@
-﻿namespace Common
+using SlimDX;
+
+namespace Common
 {
-    using SlimDX;
+	public interface IMatrixObject
+	{
+		int MatricesCount { get; }
 
-    public interface IMatrixObject
-    {
-        Matrix GetMatrix(int index);
-
-        int MatricesCount { get; }
-    }
+		Matrix GetMatrix(int index);
+	}
 }
-

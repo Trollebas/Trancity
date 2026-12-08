@@ -1,11 +1,3 @@
-﻿/*
- * Created by SharpDevelop.
- * User: serg
- * Date: 18.08.2012
- * Time: 0:32
- * 
- * To change this template use Tools | Options | Coding | Edit Standard Headers.
- */
 using Engine;
 using System;
 using System.Collections.Generic;
@@ -14,140 +6,132 @@ using System.Windows.Forms;
 
 namespace Common
 {
-    public class StreamWork : IDisposable
-    {
-        public Stream str = null;
-        private Dictionary<string, bool> ready = new Dictionary<string, bool>();
-        private Dictionary<string, List<byte>> data = new Dictionary<string, List<byte>>();
-        private List<string> toDelete = new List<string>();
+	public class StreamWork : IDisposable
+	{
+		public class MyAsyncInfo
+		{
+			public byte[] ByteArray;
 
-        // TODO: переделать чтение из файла
-        public byte[] LoadData(string filename)
-        {
-            List<byte> bytes = new List<byte>();
-            if (str == null)
-            {
-                try
-                {
-                    str = new FileStream(filename, FileMode.Open);
-                }
-                catch (Exception e)
-                {
-                    Logger.LogException(e, "Couldn't load file: " + filename);
-                    return new byte[0];
-                }
-            }
-            int rindex;
-            do
-            {
-                rindex = str.ReadByte();
-                if (rindex != -1) bytes.Add((byte)rindex);
-            }
-            while (rindex != -1);
-            this.Dispose();
-            return bytes.ToArray();
-        }
+			public Stream MyStream;
 
-        public virtual void Dispose()
-        {
-            if (str != null)
-            {
-                str.Close();
-                str.Dispose();
-            }
-        }
+			public string Name;
 
-        //new section:
+			public MyAsyncInfo(byte[] array, Stream stream, string name)
+			{
+				ByteArray = array;
+				MyStream = stream;
+				Name = name;
+			}
+		}
 
-        public byte[] StartAsyncLoad(string filename)
-        {
-            try
-            {
-                if (ready.ContainsKey(filename))
-                {
-                    if (ready[filename])
-                    {
-                        toDelete.Add(filename);
-                        return data[filename].ToArray();
-                    }
-                    return new byte[0];
-                }
-                FileStream stream = File.OpenRead(filename);
-                if (!stream.CanRead)
-                {
-                    MessageBox.Show("Cannot read stream.");
-                    stream.Close();
-                    return new byte[0];
-                }
-                foreach (var str in toDelete)
-                {
-                    ready.Remove(str);
-                    data.Remove(str);
-                }
-                toDelete.Clear();
-                Byte[] myByteArray = new Byte[1024];
-                ready.Add(filename, false);
-                data.Add(filename, new List<byte>());
-                stream.BeginRead(myByteArray, 0, myByteArray.Length,
-                ReadAsyncCallback, new MyAsyncInfo(myByteArray, stream, filename));
-                return new byte[0];
-            }
-            catch (Exception exc)
-            {
-                //		  		MessageBox.Show("Error in StartAsyncLoad!");
-                Logger.LogException(exc);
-                return new byte[0];
-            }
-        }
+		public Stream str;
 
-        private void ReadAsyncCallback(IAsyncResult ar)
-        {
-            MyAsyncInfo info = ar.AsyncState as MyAsyncInfo;
-            try
-            {
-                int amountRead = info.MyStream.EndRead(ar);
-                for (int i = 0; i < amountRead; i++)
-                {
-                    data[info.Name].Add(info.ByteArray[i]);
-                }
-                if (info.MyStream.Position < info.MyStream.Length)
-                {
-                    info.MyStream.BeginRead(info.ByteArray, 0,
-                  info.ByteArray.Length, ReadAsyncCallback, info);
-                }
-                else
-                {
-                    ready[info.Name] = true;
-                    info.MyStream.Close();
-                }
-            }
-            catch (Exception exc)
-            {
-                Logger.LogException(exc);
-                info.MyStream.Close();
-                return;
-            }
-        }
+		private Dictionary<string, bool> ready = new Dictionary<string, bool>();
 
-        public class MyAsyncInfo
-        {
-            public Byte[] ByteArray;
-            public Stream MyStream;
-            public string Name;
+		private Dictionary<string, List<byte>> data = new Dictionary<string, List<byte>>();
 
-            public MyAsyncInfo(Byte[] array, Stream stream, string name)
-            {
-                ByteArray = array;
-                MyStream = stream;
-                Name = name;
-            }
-        }
-    }
+		private List<string> toDelete = new List<string>();
 
-    public enum StreamWorkMode
-    {
-        Read,
-        Write,
-        Append
-    }
+		public byte[] LoadData(string filename)
+		{
+			List<byte> list = new List<byte>();
+			if (str == null)
+			{
+				try
+				{
+					str = new FileStream(filename, FileMode.Open);
+				}
+				catch (Exception exception)
+				{
+					Logger.LogException(exception, "Couldn't load file: " + filename);
+					return new byte[0];
+				}
+			}
+			int num;
+			do
+			{
+				num = str.ReadByte();
+				if (num != -1)
+				{
+					list.Add((byte)num);
+				}
+			}
+			while (num != -1);
+			Dispose();
+			return list.ToArray();
+		}
+
+		public virtual void Dispose()
+		{
+			if (str != null)
+			{
+				str.Close();
+				str.Dispose();
+			}
+		}
+
+		public byte[] StartAsyncLoad(string filename)
+		{
+			try
+			{
+				if (ready.ContainsKey(filename))
+				{
+					if (ready[filename])
+					{
+						toDelete.Add(filename);
+						return data[filename].ToArray();
+					}
+					return new byte[0];
+				}
+				FileStream fileStream = File.OpenRead(filename);
+				if (!fileStream.CanRead)
+				{
+					MessageBox.Show("Cannot read stream.");
+					fileStream.Close();
+					return new byte[0];
+				}
+				foreach (string item in toDelete)
+				{
+					ready.Remove(item);
+					data.Remove(item);
+				}
+				toDelete.Clear();
+				byte[] array = new byte[1024];
+				ready.Add(filename, value: false);
+				data.Add(filename, new List<byte>());
+				fileStream.BeginRead(array, 0, array.Length, ReadAsyncCallback, new MyAsyncInfo(array, fileStream, filename));
+				return new byte[0];
+			}
+			catch (Exception exception)
+			{
+				Logger.LogException(exception);
+				return new byte[0];
+			}
+		}
+
+		private void ReadAsyncCallback(IAsyncResult ar)
+		{
+			MyAsyncInfo myAsyncInfo = ar.AsyncState as MyAsyncInfo;
+			try
+			{
+				int num = myAsyncInfo.MyStream.EndRead(ar);
+				for (int i = 0; i < num; i++)
+				{
+					data[myAsyncInfo.Name].Add(myAsyncInfo.ByteArray[i]);
+				}
+				if (myAsyncInfo.MyStream.Position < myAsyncInfo.MyStream.Length)
+				{
+					myAsyncInfo.MyStream.BeginRead(myAsyncInfo.ByteArray, 0, myAsyncInfo.ByteArray.Length, ReadAsyncCallback, myAsyncInfo);
+					return;
+				}
+				ready[myAsyncInfo.Name] = true;
+				myAsyncInfo.MyStream.Close();
+			}
+			catch (Exception exception)
+			{
+				Logger.LogException(exception);
+				myAsyncInfo.MyStream.Close();
+			}
+		}
+	}
 }

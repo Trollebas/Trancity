@@ -1,14 +1,11 @@
-D:\artyom imenno,NE SMOTRET\Серговск 6\trancity-code-r151\trancity-code-r151-Trancity-trunk\DotR\bin\Release\DotR.dll.config
-D:\artyom imenno,NE SMOTRET\Серговск 6\trancity-code-r151\trancity-code-r151-Trancity-trunk\DotR\bin\Release\DotR.dll
-D:\artyom imenno,NE SMOTRET\Серговск 6\trancity-code-r151\trancity-code-r151-Trancity-trunk\DotR\obj\Release\DotR.csprojResolveAssemblyReference.cache
-D:\artyom imenno,NE SMOTRET\Серговск 6\trancity-code-r151\trancity-code-r151-Trancity-trunk\DotR\obj\Release\Engine.Controls.RenderForm.resources
-D:\artyom imenno,NE SMOTRET\Серговск 6\trancity-code-r151\trancity-code-r151-Trancity-trunk\DotR\obj\Release\ODE_Test.ExceptionHandlerForm.resources
-D:\artyom imenno,NE SMOTRET\Серговск 6\trancity-code-r151\trancity-code-r151-Trancity-trunk\DotR\obj\Release\DotR.csproj.GenerateResource.Cache
-D:\artyom imenno,NE SMOTRET\Серговск 6\trancity-code-r151\trancity-code-r151-Trancity-trunk\DotR\obj\Release\DotR.dll
-F:\Projects\Trancity\DotR\bin\Release\ODE_Test64.dll.config
-F:\Projects\Trancity\DotR\bin\Release\ODE_Test64.dll
-F:\Projects\Trancity\DotR\obj\Release\Engine.Controls.RenderForm.resources
-F:\Projects\Trancity\DotR\obj\Release\ODE_Test.ExceptionHandlerForm.resources
-F:\Projects\Trancity\DotR\obj\Release\DotR.csproj.GenerateResource.cache
-F:\Projects\Trancity\DotR\obj\Release\DotR.csproj.CoreCompileInputs.cache
-F:\Projects\Trancity\DotR\obj\Release\ODE_Test64.dll
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\bin\Release\ODE_Test64.dll.config
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\bin\Release\ODE_Test64.dll
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\bin\Release\SlimDX.dll
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\bin\Release\SlimDX.pdb
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\bin\Release\SlimDX.xml
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\obj\Release\DotR.csproj.AssemblyReference.cache
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\obj\Release\ODE_Test.ExceptionHandlerForm.resources
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\obj\Release\DotR.csproj.GenerateResource.cache
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\obj\Release\DotR.csproj.CoreCompileInputs.cache
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\obj\Release\DotR.csproj.Up2Date
+H:\trancity 0.6.4.4\TrancityPatch-vibecoding\DotR\obj\Release\ODE_Test64.dll

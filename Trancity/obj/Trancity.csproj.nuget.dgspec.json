@@ -1,0 +1,83 @@
+{
+  "format": 1,
+  "restore": {
+    "H:\\trancity 0.6.4.4\\TrancityPatch-vibecoding\\Trancity\\Trancity.csproj": {}
+  },
+  "projects": {
+    "H:\\trancity 0.6.4.4\\TrancityPatch-vibecoding\\DotR\\DotR.csproj": {
+      "restore": {
+        "projectUniqueName": "H:\\trancity 0.6.4.4\\TrancityPatch-vibecoding\\DotR\\DotR.csproj",
+        "projectName": "DotR",
+        "projectPath": "H:\\trancity 0.6.4.4\\TrancityPatch-vibecoding\\DotR\\DotR.csproj",
+        "UsingMicrosoftNETSdk": false,
+        "frameworks": {
+          "net20": {
+            "framework": "net20",
+            "projectReferences": {}
+          }
+        }
+      },
+      "frameworks": {
+        "net20": {
+          "framework": "net20"
+        }
+      }
+    },
+    "H:\\trancity 0.6.4.4\\TrancityPatch-vibecoding\\Trancity\\Trancity.csproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "H:\\trancity 0.6.4.4\\TrancityPatch-vibecoding\\Trancity\\Trancity.csproj",
+        "projectName": "Trancity",
+        "projectPath": "H:\\trancity 0.6.4.4\\TrancityPatch-vibecoding\\Trancity\\Trancity.csproj",
+        "packagesPath": "C:\\Users\\Роман\\.nuget\\packages\\",
+        "outputPath": "H:\\trancity 0.6.4.4\\TrancityPatch-vibecoding\\Trancity\\obj\\",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "C:\\Users\\Роман\\AppData\\Roaming\\NuGet\\NuGet.Config",
+          "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.Offline.config"
+        ],
+        "originalTargetFrameworks": [
+          "net20"
+        ],
+        "sources": {
+          "C:\\Program Files (x86)\\Microsoft SDKs\\NuGetPackages\\": {},
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net20": {
+            "framework": "net20",
+            "targetAlias": "net20",
+            "projectReferences": {
+              "H:\\trancity 0.6.4.4\\TrancityPatch-vibecoding\\DotR\\DotR.csproj": {
+                "projectPath": "H:\\trancity 0.6.4.4\\TrancityPatch-vibecoding\\DotR\\DotR.csproj"
+              }
+            }
+          }
+        },
+        "warningProperties": {
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "all"
+        },
+        "SdkAnalysisLevel": "10.0.400"
+      },
+      "frameworks": {
+        "net20": {
+          "framework": "net20",
+          "targetAlias": "net20",
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.401\\RuntimeIdentifierGraph.json"
+        }
+      },
+      "runtimes": {
+        "win-x64": {
+          "#import": []
+        }
+      }
+    }
+  }
+}
