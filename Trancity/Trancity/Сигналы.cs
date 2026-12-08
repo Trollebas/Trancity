@@ -1,11 +1,10 @@
-﻿namespace Trancity
+namespace Trancity
 {
-    public enum Сигналы
-    {
-        Нет,
-        Зелёный,
-        Жёлтый,
-        Красный
-    }
+	public enum Сигналы
+	{
+		Нет,
+		Зелёный,
+		Жёлтый,
+		Красный
+	}
 }
-

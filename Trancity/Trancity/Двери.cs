@@ -1,211 +1,248 @@
-﻿namespace Trancity
+using Common;
+using Engine;
+using SlimDX;
+using System;
+
+namespace Trancity
 {
-    using Common;
-    using Microsoft.DirectX;
-    using System;
-    using System.Drawing;
+	public abstract class Двери
+	{
+		private class Дверь : MeshObject, MeshObject.IFromFile, IMatrixObject
+		{
+			private string _filename;
 
-    public abstract class Двери
-    {
-        public Double_3D_Point pos1;
-        public Double_3D_Point pos2;
-        protected double высота = 2.557;
-        public bool дверь_водителя;
-        protected double длина = 0.425;
-        public int номер;
-        public IMatrixObject объект;
-        public bool открываются;
-        public bool правые;
-        private double состояние;
-        protected Дверь створка;
-        protected double ширина = 0.05;
+			public Matrix matrix;
 
-        protected Двери()
-        {
-        }
+			public string Filename => _filename;
 
-        public void CreateMesh()
-        {
-            this.створка.CreateMesh();
-        }
+			public int MatricesCount => 1;
 
-        public abstract void Render();
-        public void обновить()
-        {
-            this.состояние += this.скорость * Мир.прошло_времени;
-            if (this.состояние < 0.0)
-            {
-                this.состояние = 0.0;
-            }
-            if (this.состояние > 1.0)
-            {
-                this.состояние = 1.0;
-            }
-        }
+			public Дверь(string filename, string dir)
+			{
+				meshDir = dir;
+				_filename = filename;
+			}
 
-        public static Двери Построить(Модель_дверей модель, IMatrixObject объект, Double_3D_Point p1, Double_3D_Point p2, bool правые)
-        {
-            switch (модель.тип)
-            {
-                case Модель_дверей.Тип.Двустворчатые:
-                    return new Двустворчатые(объект, p1.x, p1.z, p2.x, p2.z, p1.y, p2.y, правые, модель.dir, модель.filename, модель.длина, модель.высота, модель.ширина);
+			public Matrix GetMatrix(int index)
+			{
+				return matrix;
+			}
+		}
 
-                case Модель_дверей.Тип.Шарнирно_поворотные:
-                    return new Шарнирно_поворотные(объект, p1.x, p1.z, p2.x, p2.z, p1.y, p2.y, правые, модель.dir, модель.filename, модель.длина, модель.высота, модель.ширина);
-            }
-            throw new ArgumentOutOfRangeException("модель.тип", модель.тип, "Неизвестный тип дверей!");
-        }
+		public class Двустворчатые : Двери
+		{
+			public Двустворчатые(MeshObject объект, double x1, double z1, double x2, double z2, double y1, double y2, bool правые, string dir, string filename, double длина, double высота, double ширина)
+			{
+				_pos1 = new Double3DPoint(x1, y1, z1);
+				_pos2 = new Double3DPoint(x2, y2, z2);
+				_правые = правые;
+				_длина = длина;
+				_высота = высота;
+				_ширина = ширина;
+				_объект = объект;
+				_створка = new Дверь(filename, dir);
+			}
 
-        public virtual string[] extra_mesh_dirs
-        {
-            get
-            {
-                return this.створка.extra_mesh_dirs;
-            }
-            set
-            {
-                this.створка.extra_mesh_dirs = value;
-            }
-        }
+			public override void Render()
+			{
+				Matrix last_matrix = _объект.last_matrix;
+				float num = (_правые ? (-1f) : 1f);
+				double num2 = _состояние * (Math.PI / 2.0);
+				Matrix matrix = Matrix.Translation((float)_длина / 2f, 0f, num * (0f - (float)_ширина) / 2f);
+				Matrix matrix2 = matrix * Matrix.RotationY(num * (0f - (float)num2)) * Matrix.Translation(0f, 0f, num * (float)(Math.Cos(num2) * _ширина));
+				Matrix matrix3 = matrix * Matrix.RotationY(num * (0f - (float)(Math.PI - num2))) * Matrix.Translation(0f - (float)(Math.Sin(num2) * _ширина), 0f, 0f) * Matrix.Translation((float)(Math.Sin(num2) * _ширина + Math.Cos(num2) * _длина) * 2f, 0f, 0f);
+				DoublePoint doublePoint = new DoublePoint(_pos2.x - _pos1.x, _pos2.z - _pos1.z);
+				float num3 = (float)(doublePoint.Modulus / 2.0 / _длина);
+				Matrix matrix4 = Matrix.Scaling(num3, (float)((_pos2.y - _pos1.y) / _высота), num3) * Matrix.RotationY(0f - (float)doublePoint.Angle) * Matrix.Translation((float)_pos1.x, (float)_pos1.y, (float)_pos1.z);
+				if (_правые)
+				{
+					matrix2 = Matrix.RotationY((float)Math.PI) * matrix2;
+				}
+				else
+				{
+					matrix3 = Matrix.RotationY((float)Math.PI) * matrix3;
+				}
+				_створка.matrix = matrix2 * matrix4 * last_matrix;
+				_створка.Render();
+				_створка.matrix = matrix3 * matrix4 * last_matrix;
+				_створка.Render();
+			}
+		}
 
-        public bool закрыты
-        {
-            get
-            {
-                return (this.состояние <= 0.0);
-            }
-        }
+		public class ШарнирноПоворотные : Двери
+		{
+			public ШарнирноПоворотные(MeshObject объект, double x1, double z1, double x2, double z2, double y1, double y2, bool правые, string dir, string filename, double длина, double высота, double ширина)
+			{
+				_pos1 = new Double3DPoint(x1, y1, z1);
+				_pos2 = new Double3DPoint(x2, y2, z2);
+				_правые = правые;
+				_длина = длина;
+				_высота = высота;
+				_ширина = ширина;
+				_объект = объект;
+				_створка = new Дверь(filename, dir);
+			}
 
-        public bool открыты
-        {
-            get
-            {
-                return (this.состояние >= 1.0);
-            }
-        }
+			public override void Render()
+			{
+				Matrix last_matrix = _объект.last_matrix;
+				float num = (_правые ? 1f : (-1f));
+				double num2 = _состояние * Math.PI / 2.0;
+				Matrix matrix = Matrix.Translation((float)_длина / 2f, 0f, num * (float)_ширина / 2f) * Matrix.RotationY(num * (float)(Math.PI - num2)) * Matrix.Translation((float)(Math.Cos(num2) * _длина), 0f, 0f);
+				DoublePoint doublePoint = new DoublePoint(_pos2.x - _pos1.x, _pos2.z - _pos1.z);
+				float num3 = (float)(doublePoint.Modulus / _длина);
+				Matrix matrix2 = Matrix.Scaling(num3, (float)((_pos2.y - _pos1.y) / _высота), num3) * Matrix.RotationY(0f - (float)doublePoint.Angle) * Matrix.Translation((float)_pos1.x, (float)_pos1.y, (float)_pos1.z);
+				if (!_правые)
+				{
+					matrix = Matrix.RotationY((float)Math.PI) * matrix;
+				}
+				_створка.matrix = matrix * matrix2 * last_matrix;
+				_створка.Render();
+			}
+		}
 
-        protected virtual double скорость
-        {
-            get
-            {
-                if (this.открываются)
-                {
-                    return 0.8;
-                }
-                return -0.8;
-            }
-        }
+		public class Сдвижные : Двери
+		{
+			public Сдвижные(MeshObject объект, double x1, double z1, double x2, double z2, double y1, double y2, bool правые, string dir, string filename, double длина, double высота, double ширина)
+			{
+				_pos1 = new Double3DPoint(x1, y1, z1);
+				_pos2 = new Double3DPoint(x2, y2, z2);
+				_правые = правые;
+				_длина = длина;
+				_высота = высота;
+				_ширина = ширина;
+				_объект = объект;
+				_створка = new Дверь(filename, dir);
+			}
 
-        protected class Дверь : Mesh_Object, Mesh_Object.IFromFile, IMatrixObject
-        {
-            private string fname;
-            public Matrix matrix;
+			public override void Render()
+			{
+				Matrix last_matrix = _объект.last_matrix;
+				float num = (_правые ? (-1f) : 1f);
+				DoublePoint doublePoint = new DoublePoint(_pos2.x - _pos1.x, _pos2.z - _pos1.z);
+				Matrix matrix = Matrix.RotationY(0f - (float)doublePoint.Angle);
+				Matrix matrix2 = Matrix.Translation((float)_длина / 2f, 0f, 0f);
+				Matrix matrix3 = Matrix.Translation((float)(_состояние * _длина) * num, 0f, 0f) * matrix * matrix2;
+				float num2 = (float)(doublePoint.Modulus / _длина);
+				Matrix matrix4 = Matrix.Scaling(num2, (float)((_pos2.y - _pos1.y) / _высота), num2) * Matrix.Translation((float)_pos1.x, (float)_pos1.y, (float)_pos1.z);
+				_створка.matrix = matrix3 * matrix4 * last_matrix;
+				_створка.Render();
+			}
+		}
 
-            public Дверь(string filename)
-            {
-                this.fname = filename;
-            }
+		public class CustomDoors : Двери
+		{
+			private Vector3 rotv1;
 
-            public Дверь(string filename, string dir)
-            {
-                base.mesh_dir = dir;
-                this.fname = filename;
-            }
+			private Vector3 rotv2;
 
-            public Matrix get_matrix(int index)
-            {
-                return this.matrix;
-            }
+			public CustomDoors(MeshObject объект, double x1, double z1, double x2, double z2, double y1, double y2, bool правые, string dir, string filename, double длина, double высота, double ширина)
+			{
+				_pos1 = new Double3DPoint(x1, y1, z1);
+				rotv2 = new Vector3((float)x2, (float)y2, (float)z2);
+				rotv1 = new Vector3((float)(x1 + длина), (float)(y1 + высота), (float)(z1 + ширина));
+				_правые = правые;
+				_объект = объект;
+				_створка = new Дверь(filename, dir);
+			}
 
-            public string filename
-            {
-                get
-                {
-                    return this.fname;
-                }
-                set
-                {
-                    this.fname = value;
-                }
-            }
+			public override void Render()
+			{
+				Matrix last_matrix = _объект.last_matrix;
+				double num = _состояние * Math.PI / 2.0;
+				Matrix matrix = Matrix.Translation((float)_pos1.x, (float)_pos1.y, (float)_pos1.z);
+				Matrix.RotationAxis(rotv2, _правые ? ((float)num) : (0f - (float)num));
+				Matrix.RotationAxis(rotv1, (float)(0.0 - (Math.PI - num)));
+				Matrix matrix2 = Matrix.RotationY((float)num);
+				Matrix.RotationY((float)(0.0 - num));
+				_створка.matrix = matrix * matrix2 * last_matrix;
+				_створка.Render();
+			}
+		}
 
-            public int matrices_count
-            {
-                get
-                {
-                    return 1;
-                }
-            }
-        }
+		private Double3DPoint _pos1;
 
-        public class Двустворчатые : Двери
-        {
-            public Двустворчатые(IMatrixObject объект, double x1, double z1, double x2, double z2, double y1, double y2, bool правые, string dir, string filename, double длина, double высота, double ширина)
-            {
-                base.pos1 = new Double_3D_Point(x1, y1, z1);
-                base.pos2 = new Double_3D_Point(x2, y2, z2);
-                base.правые = правые;
-                base.длина = длина;
-                base.высота = высота;
-                base.ширина = ширина;
-                base.объект = объект;
-                base.створка = new Двери.Дверь(filename, dir);
-            }
+		private Double3DPoint _pos2;
 
-            public override void Render()
-            {
-                Matrix matrix = base.объект.get_matrix(0);
-                float num = base.правые ? ((float) (-1)) : ((float) 1);
-                double d = (base.состояние * 3.1415926535897931) / 2.0;
-                Matrix matrix2 = (Matrix.Translation(((float) base.длина) / 2f, 0f, (num * -((float) base.ширина)) / 2f) * Matrix.RotationY(num * -((float) d))) * Matrix.Translation(0f, 0f, num * ((float) (Math.Cos(d) * base.ширина)));
-                Matrix matrix3 = ((Matrix.Translation(((float) base.длина) / 2f, 0f, (num * -((float) base.ширина)) / 2f) * Matrix.RotationY(num * -((float) (3.1415926535897931 - d)))) * Matrix.Translation(-((float) (Math.Sin(d) * base.ширина)), 0f, 0f)) * Matrix.Translation(((float) ((Math.Sin(d) * base.ширина) + (Math.Cos(d) * base.длина))) * 2f, 0f, 0f);
-                Double_Point point = new Double_Point(this.pos2.x - this.pos1.x, this.pos2.z - this.pos1.z);
-                Matrix matrix4 = (Matrix.Scaling((float) ((point.модуль / 2.0) / base.длина), (float) ((this.pos2.y - this.pos1.y) / base.высота), (float) ((point.модуль / 2.0) / base.длина)) * Matrix.RotationY(-((float) point.угол))) * Matrix.Translation((float) this.pos1.x, (float) this.pos1.y, (float) this.pos1.z);
-                if (base.правые)
-                {
-                    matrix2 = Matrix.RotationY(3.141593f) * matrix2;
-                }
-                else
-                {
-                    matrix3 = Matrix.RotationY(3.141593f) * matrix3;
-                }
-                base.створка.matrix = (matrix2 * matrix4) * matrix;
-                base.створка.Render();
-                base.створка.matrix = (matrix3 * matrix4) * matrix;
-                base.створка.Render();
-            }
-        }
+		private double _высота = 2.557;
 
-        public class Шарнирно_поворотные : Двери
-        {
-            public Шарнирно_поворотные(IMatrixObject объект, double x1, double z1, double x2, double z2, double y1, double y2, bool правые, string dir, string filename, double длина, double высота, double ширина)
-            {
-                base.pos1 = new Double_3D_Point(x1, y1, z1);
-                base.pos2 = new Double_3D_Point(x2, y2, z2);
-                base.правые = правые;
-                base.длина = длина;
-                base.высота = высота;
-                base.ширина = ширина;
-                base.объект = объект;
-                base.створка = new Двери.Дверь(filename, dir);
-            }
+		public bool дверьВодителя;
 
-            public override void Render()
-            {
-                Matrix matrix = base.объект.get_matrix(0);
-                float num = base.правые ? ((float) (-1)) : ((float) 1);
-                double d = (base.состояние * 3.1415926535897931) / 2.0;
-                Matrix matrix2 = (Matrix.Translation(((float) base.длина) / 2f, 0f, (num * -((float) base.ширина)) / 2f) * Matrix.RotationY(num * -((float) (3.1415926535897931 - d)))) * Matrix.Translation((float) (Math.Cos(d) * base.длина), 0f, 0f);
-                Double_Point point = new Double_Point(this.pos2.x - this.pos1.x, this.pos2.z - this.pos1.z);
-                Matrix matrix3 = (Matrix.Scaling((float) (point.модуль / base.длина), (float) ((this.pos2.y - this.pos1.y) / base.высота), (float) (point.модуль / base.длина)) * Matrix.RotationY(-((float) point.угол))) * Matrix.Translation((float) this.pos1.x, (float) this.pos1.y, (float) this.pos1.z);
-                if (!base.правые)
-                {
-                    matrix2 = Matrix.RotationY(3.141593f) * matrix2;
-                }
-                base.створка.matrix = (matrix2 * matrix3) * matrix;
-                base.створка.Render();
-            }
-        }
-    }
+		private double _длина = 0.425;
+
+		public int номер;
+
+		private MeshObject _объект;
+
+		public bool открываются;
+
+		private bool _правые;
+
+		private double _состояние;
+
+		private Дверь _створка;
+
+		private double _ширина = 0.05;
+
+		public string[] ExtraMeshDirs
+		{
+			set
+			{
+				_створка.extraMeshDirs = value;
+			}
+		}
+
+		public bool Закрыты => _состояние <= 0.0;
+
+		public bool Открыты => _состояние >= 1.0;
+
+		private double Скорость
+		{
+			get
+			{
+				if (открываются)
+				{
+					return 0.8;
+				}
+				return -0.8;
+			}
+		}
+
+		public void CreateMesh()
+		{
+			_створка.CreateMesh();
+		}
+
+		public abstract void Render();
+
+		public void Обновить()
+		{
+			_состояние += Скорость * World.прошлоВремени;
+			if (_состояние < 0.0)
+			{
+				_состояние = 0.0;
+			}
+			if (_состояние > 1.0)
+			{
+				_состояние = 1.0;
+			}
+		}
+
+		public static Двери Построить(МодельДверей модель, MeshObject объект, Double3DPoint p1, Double3DPoint p2, bool правые)
+		{
+			return модель.тип switch
+			{
+				МодельДверей.Тип.Двустворчатые => new Двустворчатые(объект, p1.x, p1.z, p2.x, p2.z, p1.y, p2.y, правые, модель.dir, модель.filename, модель.длина, модель.высота, модель.ширина), 
+				МодельДверей.Тип.ШарнирноПоворотные => new ШарнирноПоворотные(объект, p1.x, p1.z, p2.x, p2.z, p1.y, p2.y, правые, модель.dir, модель.filename, модель.длина, модель.высота, модель.ширина), 
+				МодельДверей.Тип.Сдвижные => new Сдвижные(объект, p1.x, p1.z, p2.x, p2.z, p1.y, p2.y, правые, модель.dir, модель.filename, модель.длина, модель.высота, модель.ширина), 
+				МодельДверей.Тип.Custom => new CustomDoors(объект, p1.x, p1.z, p2.x, p2.z, p1.y, p2.y, правые, модель.dir, модель.filename, модель.длина, модель.высота, модель.ширина), 
+				_ => throw new ArgumentOutOfRangeException("модель.тип", модель.тип, "Неизвестный тип дверей!"), 
+			};
+		}
+
+		public void CheckCondition()
+		{
+			_створка.IsNear = true;
+		}
+	}
 }
-
