@@ -7,7 +7,7 @@ namespace Trancity
 	{
 		private void Park_Add_Button_Click(object sender, EventArgs e)
 		{
-			DoRegisterAction(new AddDepotAction(new Парк("Парк")));
+			DoRegisterAction(new AddDepotAction(new Парк(Localization.Ui("DepotName", "Парк", "Depot"))));
 			modified = true;
 		}
 
@@ -64,7 +64,7 @@ namespace Trancity
 
             if (r != null)
             {
-                игрок.cameraPosition.XZPoint = r.НайтиКоординаты(r.Длина / 2.0, 0.0);
+                CenterOn(r.НайтиКоординаты(r.Длина / 2.0, 0.0));
             }
 
             ОбновитьРаскрашенныеСплайны();

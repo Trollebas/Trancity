@@ -5,7 +5,9 @@ namespace Trancity
 {
 	public partial class Editor
 	{
-		private Светофорная_система выбранная_светофорная_система
+		private bool loadingLights;
+
+        private Светофорная_система выбранная_светофорная_система
 		{
 			get
 			{
@@ -26,11 +28,20 @@ namespace Trancity
 
 		private void Svetofor_Begin_Box_TimeChanged(object sender, EventArgs e)
 		{
+            if (loadingLights || Svetofor_Box.SelectedIndex < 0) return;
 			выбранная_светофорная_система.начало_работы = Svetofor_Begin_Box.Time_Seconds;
 			modified = true;
 		}
 
 		private void Svetofor_Box_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            bool previous = loadingLights;
+            loadingLights = true;
+            try { PopulateSvetofor_Box(); }
+            finally { loadingLights = previous; }
+        }
+
+        private void PopulateSvetofor_Box()
 		{
 			bool flag = Svetofor_Box.SelectedIndex >= 0;
 			Svetofor_Remove_Button.Enabled = flag;
@@ -56,15 +67,26 @@ namespace Trancity
 
 		private void Svetofor_Cycle_Box_TimeChanged(object sender, EventArgs e)
 		{
+            if (loadingLights || Svetofor_Box.SelectedIndex < 0) return;
 			выбранная_светофорная_система.цикл = Svetofor_Cycle_Box.Time_Seconds;
 			modified = true;
 		}
 
 		private void Svetofor_Element_Box_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            bool previous = loadingLights;
+            loadingLights = true;
+            try { PopulateSvetofor_Element_Box(); }
+            finally { loadingLights = previous; }
+        }
+
+        private void PopulateSvetofor_Element_Box()
 		{
 			bool flag = Svetofor_Element_Box.SelectedIndex >= 0 && Svetofor_Box.SelectedIndex >= 0;
 			bool flag2 = flag && Svetofor_Element_Box.SelectedIndex < выбранная_светофорная_система.светофоры.Count;
-			Svetofor_Element_Remove_Button.Enabled = flag;
+			changeLight.Enabled = flag2;
+            if (flag2) SelectModel(Svetofor_Model_Box, выбранная_светофорная_система.светофоры[Svetofor_Element_Box.SelectedIndex].model);
+            Svetofor_Element_Remove_Button.Enabled = flag;
 			Svetofor_Svetofor_ArrowGreen_label.Enabled = flag2;
 			Svetofor_Svetofor_ArrowGreen_Box.Enabled = flag2;
 			Svetofor_Svetofor_ArrowYellow_label.Enabled = flag2;
@@ -139,22 +161,24 @@ namespace Trancity
 			{
 				if (selectedIndex < выбранная_светофорная_система.светофоры.Count)
 				{
-					игрок.cameraPosition.XZPoint = выбранная_светофорная_система.светофоры[selectedIndex].положение.Координаты.XZPoint;
+					CenterOn(выбранная_светофорная_система.светофоры[selectedIndex].положение.Координаты.XZPoint);
 					return;
 				}
 				selectedIndex -= выбранная_светофорная_система.светофоры.Count;
-				игрок.cameraPosition.XZPoint = выбранная_светофорная_система.светофорные_сигналы[selectedIndex].дорога.НайтиКоординаты(выбранная_светофорная_система.светофорные_сигналы[selectedIndex].расстояние, 0.0);
+				CenterOn(выбранная_светофорная_система.светофорные_сигналы[selectedIndex].дорога.НайтиКоординаты(выбранная_светофорная_система.светофорные_сигналы[selectedIndex].расстояние, 0.0));
 			}
 		}
 
 		private void Svetofor_End_Box_TimeChanged(object sender, EventArgs e)
 		{
+            if (loadingLights || Svetofor_Box.SelectedIndex < 0) return;
 			выбранная_светофорная_система.окончание_работы = Svetofor_End_Box.Time_Seconds;
 			modified = true;
 		}
 
 		private void Svetofor_OfGreen_Box_TimeChanged(object sender, EventArgs e)
 		{
+            if (loadingLights || Svetofor_Box.SelectedIndex < 0) return;
 			выбранная_светофорная_система.время_зелёного = Svetofor_OfGreen_Box.Time_Seconds;
 			modified = true;
 		}
@@ -192,6 +216,7 @@ namespace Trancity
 
 		private void Svetofor_Svetofor_ArrowGreen_Box_SelectedIndexChanged(object sender, EventArgs e)
 		{
+            if (loadingLights || Svetofor_Box.SelectedIndex < 0) return;
 			int selectedIndex = Svetofor_Element_Box.SelectedIndex;
 			if (selectedIndex >= 0 && selectedIndex < выбранная_светофорная_система.светофоры.Count && Svetofor_Svetofor_ArrowGreen_Box.SelectedIndex >= 0)
 			{
@@ -202,6 +227,7 @@ namespace Trancity
 
 		private void Svetofor_Svetofor_ArrowRed_Box_SelectedIndexChanged(object sender, EventArgs e)
 		{
+            if (loadingLights || Svetofor_Box.SelectedIndex < 0) return;
 			int selectedIndex = Svetofor_Element_Box.SelectedIndex;
 			if (selectedIndex >= 0 && selectedIndex < выбранная_светофорная_система.светофоры.Count && Svetofor_Svetofor_ArrowRed_Box.SelectedIndex >= 0)
 			{
@@ -212,6 +238,7 @@ namespace Trancity
 
 		private void Svetofor_Svetofor_ArrowYellow_Box_SelectedIndexChanged(object sender, EventArgs e)
 		{
+            if (loadingLights || Svetofor_Box.SelectedIndex < 0) return;
 			int selectedIndex = Svetofor_Element_Box.SelectedIndex;
 			if (selectedIndex >= 0 && selectedIndex < выбранная_светофорная_система.светофоры.Count && Svetofor_Svetofor_ArrowYellow_Box.SelectedIndex >= 0)
 			{
@@ -222,6 +249,7 @@ namespace Trancity
 
 		private void Svetofor_ToGreen_Box_TimeChanged(object sender, EventArgs e)
 		{
+            if (loadingLights || Svetofor_Box.SelectedIndex < 0) return;
 			выбранная_светофорная_система.время_переключения_на_зелёный = Svetofor_ToGreen_Box.Time_Seconds;
 			modified = true;
 		}

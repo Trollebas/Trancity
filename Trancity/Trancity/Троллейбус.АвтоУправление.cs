@@ -35,7 +35,7 @@ namespace Trancity
             private int _dbgLastObstacle = 0;      // 0=нет, 1=есть
             private int _dbgLastSteer45 = 0;      // 0=нет, 1=уперся
             private int _dbgLaneTick = 0;
-            private int _forceAxisFrames;
+
 
             private double _committedLaneOffset = 0.0;
             private int _committedLaneTick;
@@ -212,9 +212,10 @@ namespace Trancity
                 }
 
                 // Рампа в м/с, ограничена реальной поперечной скоростью ПС.
+                bestOff = ПодПроводом(bestOff);
                 if (double.IsNaN(_lastTargetOffset)) _lastTargetOffset = bestOff;
                 double latMax = Math.Max(0.4, скорость_abs * Math.Sin(0.30));
-                double cap = Math.Max(0.005, latMax * World.прошлоВремени);
+                double cap = latMax * World.прошлоВремени;
                 double d = bestOff - _lastTargetOffset;
                 if (d > cap) d = cap; else if (d < -cap) d = -cap;
                 _lastTargetOffset += d;
@@ -245,63 +246,6 @@ namespace Trancity
                 return _lastTargetOffset;
             }
 
-            /// <summary>
-            /// Впереди в нашей полосе ПС на посадке (двери не закрыты) — ждём, не объезжаем.
-            /// Узкие условия: только попутный автобус/троллейбус, не в парке, не трамвай.
-            /// </summary>
-            private bool ЕстьПосадкаВПолосе(Road road, double pos, double laneOff)
-            {
-                if (ПаркСодержитПуть(road)) return false;
-
-                double myHalf = Math.Max(0.8, Math.Min(1.6, width));
-                foreach (Положение item in road.занятыеПоложения)
-                {
-                    if (item.comment == this) continue;
-                    double d = item.расстояние - pos;
-                    if (d <= 0.0 || d > 25.0) continue;
-
-                    // ★ Только автобус/троллейбус. Трамвай с рельса не уйдёт — ждать бессмысленно.
-                    var other = item.comment as Троллейбус;
-                    if (other == null) continue;
-
-                    if (Math.Abs(other.скорость) > 0.3) continue;
-
-                    // ★ КЛЮЧЕВОЕ: двери не закрыты = идёт посадка.
-                    //   У зависшего/паркованного ПС двери закрыты → НЕ блокируем, объезжаем.
-                    if (other.двери_закрыты) continue;
-
-                    // Попутный, не встречный.
-                    double dDir = Math.Abs(new DoublePoint(other.direction - direction).Angle);
-                    if (dDir > Math.PI / 3.0) continue;
-
-                    // ★ Считаем от ЗАФИКСИРОВАННОЙ полосы, не от факта — иначе мигание.
-                    double otherHalf = Math.Max(0.8, Math.Min(1.6, other.width));
-                    double gap = Math.Abs(item.отклонение - laneOff) - myHalf - otherHalf;
-                    if (gap > 0.3) continue;
-
-                    return true;
-                }
-                return false;
-            }
-
-            /// <summary>Есть ли впереди в нашей полосе стоящий ПС (его надо ждать, а не объезжать).</summary>
-            private bool ЕстьСтоящийВПолосе(Road road, double pos)
-            {
-                double myHalf = Math.Max(0.8, Math.Min(1.6, width));
-                foreach (Положение item in road.занятыеПоложения)
-                {
-                    if (item.comment == this) continue;
-                    if (item.расстояние <= pos) continue;
-                    if (item.расстояние - pos > 30.0) continue;
-                    var other = item.comment as Transport;
-                    if (other == null) continue;
-                    if (Math.Abs(other.скорость) > 0.5) continue;      // едет — можно объехать
-                    double otherHalf = Math.Max(0.8, Math.Min(1.6, other.width));
-                    double gap = Math.Abs(item.отклонение - положение.отклонение) - myHalf - otherHalf;
-                    if (gap <= 0.3) return true;
-                }
-                return false;
-            }
 
             /// <summary>
             /// Расстояние до ближайшего препятствия, которое реально заденет
@@ -311,11 +255,8 @@ namespace Trancity
             /// </summary>
             private double ОценитьСмещение(Road road, double pos, double off)
             {
-                // Полуширина нашего ТС
-                double myHalf = width / 2.0;
-                if (myHalf < 0.8) myHalf = 1.2;
-                if (myHalf > 1.6) myHalf = 1.6;
-
+                // width уже хранит полуширину. На дороге записаны точки контура.
+                double myHalf = Math.Max(width, 0.8);
                 double minDist = 2000.0;
 
                 foreach (Положение item in road.занятыеПоложения)
@@ -323,13 +264,7 @@ namespace Trancity
                     if (item.comment == this) continue;
                     if (item.расстояние <= pos) continue;
 
-                    double itemHalf = 1.2;
-                    if (item.comment is Transport other)
-                    {
-                        itemHalf = other.width / 2.0;
-                        if (itemHalf < 0.8) itemHalf = 0.8;
-                        if (itemHalf > 1.6) itemHalf = 1.6;
-                    }
+                    double itemHalf = item.comment is Transport ? 0.0 : 1.2;
 
                     // Зазор между краями двух ТС.
                     double edgeGap = Math.Abs(item.отклонение - off) - myHalf - itemHalf;
@@ -346,13 +281,7 @@ namespace Trancity
                     {
                         if (item.comment == this) continue;
 
-                        double itemHalf = 1.2;
-                        if (item.comment is Transport other)
-                        {
-                            itemHalf = other.width / 2.0;
-                            if (itemHalf < 0.8) itemHalf = 0.8;
-                            if (itemHalf > 1.6) itemHalf = 1.6;
-                        }
+                        double itemHalf = item.comment is Transport ? 0.0 : 1.2;
 
                         double edgeGap = Math.Abs(item.отклонение - off) - myHalf - itemHalf;
                         if (edgeGap > 0.1) continue;
@@ -368,7 +297,70 @@ namespace Trancity
                //         "off=" + off.ToString("0.00")
                //         + " minDist=" + minDist.ToString("0.0"));
                // }
-                return minDist;
+                return Math.Max(0.0, minDist - ПереднийСвес());
+            }
+
+            // Координаты model.xml заданы относительно начала соответствующей секции.
+            private double ПереднийСвес()
+            {
+                double axle = модель.колёсныеПары[0].pos.x;
+                double front = axle;
+                foreach (DoublePoint p in модель.занятыеПоложения) front = Math.Max(front, p.x);
+                return front - axle;
+            }
+            internal static double SignalSpeedLimit(double clearance, double dt)
+            {
+                // За шаг проходим v*dt, после него должен оставаться тормозной путь.
+                const double decel = 1.8;
+                double reaction = decel * Math.Max(0, dt);
+                return Math.Sqrt(reaction * reaction + 2 * decel * Math.Max(0, clearance - 1.25)) - reaction;
+            }
+
+            internal static double SignalClearance(double distance, double overhang, double halfWidth, double angle)
+            {
+                // На повороте один из углов кузова выступает дальше середины бампера.
+                double nose = overhang * Math.Cos(angle) + halfWidth * Math.Abs(Math.Sin(angle));
+                return Math.Max(0.01, distance - Math.Max(overhang, nose));
+            }
+
+            // Проверяем живые координаты секций независимо от обновления дорожного
+            // списка в Process_Input. Это также работает на стыках разных дорог.
+            private double ЗазорВпереди(World world)
+            {
+                double c = Math.Cos(direction), s = Math.Sin(direction);
+                double nose = модель.колёсныеПары[0].pos.x + ПереднийСвес();
+                double gap = 2000.0;
+                foreach (Transport t in world.транспорты)
+                {
+                    if (!(t is ОбычныйТроллейбус other) || other == this) continue;
+                    for (int i = 0; i <= other.хвосты.Length; i++)
+                    {
+                        ЧастьТроллейбуса part = other.Найти_часть(i);
+                        Double3DPoint delta = part.координаты - кузов.координаты;
+                        double x = delta.x * c + delta.z * s - nose;
+                        double y = delta.z * c - delta.x * s;
+                        if (Math.Abs(delta.y) > 3.0 || x < -20 || x > 100 || Math.Abs(y) > 20) continue;
+                        double angle = part.направление.x - direction;
+                        double ca = Math.Cos(angle), sa = Math.Sin(angle);
+                        if (ca < 0.5) continue;
+                        DoublePoint[] points = i == 0 ? other.модель.занятыеПоложения
+                            : other.модель.занятыеПоложенияХвостов[i - 1];
+                        double left = double.MinValue, right = double.MaxValue;
+                        double rear = double.MaxValue, front = double.MinValue;
+                        foreach (DoublePoint p in points)
+                        {
+                            double along = x + ca * p.x - sa * p.y;
+                            double lateral = y + sa * p.x + ca * p.y;
+                            rear = Math.Min(rear, along);
+                            front = Math.Max(front, along);
+                            left = Math.Max(left, lateral);
+                            right = Math.Min(right, lateral);
+                        }
+                        if (front < 0 || left < -width - 0.2 || right > width + 0.2) continue;
+                        gap = Math.Min(gap, Math.Max(0.0, rear));
+                    }
+                }
+                return gap;
             }
 
             private bool ДорогиСмежные(Road a, Road b)
@@ -393,51 +385,288 @@ namespace Trancity
                     || (startA - endB).Modulus < 8.0;
             }
 
-            /// <summary>
-            /// Ближайший трамвай, движущийся В НАШЕМ НАПРАВЛЕНИИ впереди нас
-            /// по пересекающемуся пути. Возвращает расстояние (м) или 20000, если чисто.
-            /// </summary>
-            private double РасстояниеДоТрамвая(World мир, Road road, double pos)
+            private Контактный_провод _speedFork;
+            private double _forkSpeed;
+            private double _wireLimit = 57.0 / 3.6;
+            private double ОграничениеКС(double available, out double waitDistance, out bool coast, out bool leftSwitch)
             {
-                if (мир == null || мир.транспорты == null) return 20000;
-
-                DoublePoint myPos = road.НайтиКоординаты(pos, 0);
-                double myDir = road.НайтиНаправление(pos);
-                double best = 20000;
-
-                // ★ Перебираем ТОЛЬКО транспорт, а не все дороги
-                foreach (Transport t in мир.транспорты)
+                waitDistance = double.PositiveInfinity;
+                bool inside = false;
+                coast = false;
+                leftSwitch = false;
+                const double cruise = 57.0 / 3.6;
+                Контактный_провод fork = null;
+                double nearest = 150;
+                if (штанги != null)
+                foreach (var pole in штанги)
                 {
-                    if (t == this) continue;
-                    if (!(t is Трамвай tram)) continue;
-
-                    // Стоящий трамвай не мешает
-                    if (Math.Abs(tram.скорость) < 0.5) continue;
-
-                    // Быстрая проверка дистанции (квадрат)
-                    double dx = tram.position.x - myPos.x;
-                    double dy = tram.position.y - myPos.y;
-                    double distSq = dx * dx + dy * dy;
-                    if (distSq > 40.0 * 40.0) continue; // Отсекаем всё, что дальше 40 м
-
-                    double dist = Math.Sqrt(distSq);
-
-                    // Раскладываем вектор на продольную и поперечную составляющие
-                    double forward = dx * Math.Cos(myDir) + dy * Math.Sin(myDir);
-                    double left = -dx * Math.Sin(myDir) + dy * Math.Cos(myDir);
-
-                    if (forward <= 0.0) continue;       // трамвай сзади
-                    if (Math.Abs(left) > 8.0) continue; // сбоку
-
-                    if (dist < best) best = dist;
+                    var wire = pole.Провод;
+                    if (wire == null) continue;
+                    double start = -(pole.position - wire.начало).Modulus;
+                    double entry = double.PositiveInfinity;
+                    for (int i = 0; wire != null && i < 64 && start < nearest; i++)
+                    {
+                        var exits = wire.следующие_провода;
+                        bool split = exits != null && exits.Length > 1;
+                        bool merge = wire.предыдущие_провода != null && wire.предыдущие_провода.Length > 1;
+                        if (merge && (i > 0 || start >= -2))
+                        {
+                            nearest = start;
+                            fork = wire;
+                            break;
+                        }
+                        if (!split && !merge && wire.обесточенный)
+                        {
+                            entry = Math.Min(entry, start);
+                            if (i == 0) inside = true;
+                            // Оставляем запас для разгона на питаемом проводе.
+                            if (available < start + wire.длина + 2.0)
+                                waitDistance = Math.Min(waitDistance, Math.Max(0, entry - 5.0));
+                            if (start <= Math.Max(2, скорость_abs * 0.65) &&
+                                (i == 0 || скорость_abs > 1.8)) coast = true;
+                        }
+                        else entry = double.PositiveInfinity;
+                        start += wire.длина;
+                        if (split && start < nearest) { nearest = start; fork = wire; }
+                        if (exits == null || exits.Length != 1) break;
+                        wire = exits[0];
+                    }
                 }
+                if (inside) waitDistance = double.PositiveInfinity;
+                if (fork == null) { _speedFork = null; return cruise; }
+                if (_speedFork == null || (_speedFork != fork &&
+                    (_speedFork.начало - fork.начало).Modulus > 2 && (_speedFork.конец - fork.конец).Modulus > 2))
+                    _forkSpeed = Cheats._random.Next(5, 21) / 3.6;
+                _speedFork = fork;
+                // Ветка под током идёт первой, как при ручном управлении.
+                // Оставляем время на ступенчатый переход с торможения или тяги на М.
+                if (fork.следующие_провода.Length > 1 && nearest <= Math.Max(2, скорость_abs * 1.8)
+                    && скорость_abs <= _forkSpeed + 0.3)
+                    leftSwitch = ВыбратьВеткуКС(fork) == fork.следующие_провода[0];
+                return Math.Min(cruise, Math.Sqrt(_forkSpeed * _forkSpeed + 1.6 * Math.Max(0, nearest - 7)));
+            }
 
-                return best;
+            private Trip _parkingTrip;
+            private double _parkingOffset;
+
+            private void ВыбратьМестоОтстоя(World world, Road road, double pos)
+            {
+                if (штанги == null || штанги.Length == 0 || road.кривая || !НаУчасткеОтстоя(road))
+                {
+                    _parkingTrip = null;
+                    return;
+                }
+                if (_parkingTrip == рейс) return;
+
+                double limit = Math.Min(road.НайтиШирину(pos), road.НайтиШирину(road.Длина)) / 2
+                    - width - 0.35;
+                double step = Math.Max(3.6, 2 * width + 0.8);
+                if (limit < step + width || road.Длина - pos < 15) return;
+
+                // Выбираем ряд один раз при въезде. Оставляем встречную половину свободной.
+                double bestRoom = -1;
+                double outer = ПодПроводом(-Math.Min(7, limit));
+                for (double offset = outer; offset <= -width; offset += step)
+                {
+                    double target = ПодПроводом(offset);
+                    if (target < -limit || target > -width) continue;
+                    double room = road.Длина - pos;
+                    bool blocked = false;
+                    foreach (Transport vehicle in world.транспорты)
+                    {
+                        if (vehicle == this || !(vehicle is ОбычныйТроллейбус other)) continue;
+                        var front = other.текущее_положение;
+                        if (front.Дорога != road) continue;
+                        double ahead = front.расстояние - pos;
+                        double clearance = width + other.width + 0.55;
+                        if (ahead <= 0)
+                        {
+                            if (ahead > -6 && Math.Abs(front.отклонение - target) < clearance)
+                                blocked = true;
+                            continue;
+                        }
+                        double lane = other._parkingTrip != null && other._parkingTrip == other.рейс
+                            ? other._parkingOffset : front.отклонение;
+                        if (Math.Abs(lane - target) < clearance || Math.Abs(front.отклонение - target) < clearance)
+                            room = Math.Min(room, ahead);
+                    }
+                    if (blocked || room <= bestRoom) continue;
+                    bestRoom = room;
+                    _parkingOffset = target;
+                }
+                if (bestRoom >= 0) _parkingTrip = рейс;
+            }
+
+            private double ПодПроводом(double target)
+            {
+                if (штанги == null) return target;
+                double sum = 0;
+                int count = 0;
+                foreach (var pole in штанги)
+                {
+                    if (pole.Провод == null) continue;
+                    DoublePoint span = pole.position - pole._основаниеXZ;
+                    sum += span.y * Math.Cos(direction) - span.x * Math.Sin(direction);
+                    count++;
+                }
+                if (count == 0) return target;
+                double center = положение.отклонение + sum / count;
+                return Math.Max(center - 2.7, Math.Min(center + 2.7, target));
+            }
+
+            private double _blockedTime, _retreatLeft, _retreatTime;
+            private Трамвай _yieldTram;
+            private DoublePoint _retreatStart;
+
+            private bool СвободноСзади(World world, double distance)
+            {
+                var tail = Найти_часть(хвосты.Length);
+                var points = хвосты.Length == 0 ? модель.занятыеПоложения : модель.занятыеПоложенияХвостов[хвосты.Length - 1];
+                double rear = 0;
+                foreach (var p in points) rear = Math.Min(rear, p.x);
+                double heading = tail.направление.x;
+                if (Math.Abs(НормУгл(heading - direction)) > 0.25) return false;
+                var origin = tail.координаты;
+                double c = Math.Cos(heading), s = Math.Sin(heading);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    var corner = new Double3DPoint(origin.x + (rear - distance) * c - side * width * s,
+                        origin.y, origin.z + (rear - distance) * s + side * width * c);
+                    bool supported = false;
+                    foreach (var hit in world.Найти_все_положения(corner))
+                        if (hit.Дорога != null && !(hit.Дорога is Рельс) && Math.Abs(hit.высота) < 1.5)
+                            supported = true;
+                    if (!supported) return false;
+                }
+                foreach (Transport t in world.транспорты)
+                {
+                    if (t == this || (t.position - origin.XZPoint).Modulus > 80) continue;
+                    var bus = t as ОбычныйТроллейбус;
+                    var tram = t as Трамвай.ОбычныйТрамвай;
+                    int count = bus != null ? bus.хвосты.Length : tram != null ? tram.хвосты.Length : 0;
+                    for (int i = 0; i <= count; i++)
+                    {
+                        var center = bus != null ? bus.Найти_часть(i).координаты :
+                            tram != null ? tram.Найти_часть(i).Координаты3D : t.Координаты3D;
+                        var delta = center - origin;
+                        if (Math.Abs(delta.y) > 3) continue;
+                        double angle = bus != null ? bus.Найти_часть(i).направление.x :
+                            tram != null ? tram.Найти_часть(i).направление.x : t.direction;
+                        double ca = Math.Cos(angle - heading), sa = Math.Sin(angle - heading);
+                        double x = delta.x * c + delta.z * s - rear, y = delta.z * c - delta.x * s;
+                        double minX = 1e6, maxX = -1e6, minY = 1e6, maxY = -1e6;
+                        foreach (var pt in i == 0 ? t.модель.занятыеПоложения : t.модель.занятыеПоложенияХвостов[i - 1])
+                        {
+                            double a = x + ca * pt.x - sa * pt.y, b = y + sa * pt.x + ca * pt.y;
+                            minX = Math.Min(minX, a); maxX = Math.Max(maxX, a);
+                            minY = Math.Min(minY, b); maxY = Math.Max(maxY, b);
+                        }
+                        if (minX <= 0.3 && maxX >= -distance - 0.6 - t.скорость_abs &&
+                            minY <= width + 0.35 && maxY >= -width - 0.35) return false;
+                    }
+                }
+                return true;
+            }
+
+            private bool ОсвободитьПути(World world)
+            {
+                if (!(система_управления is Система_управления.КП_Авто box)) return false;
+                if (_yieldTram == null)
+                {
+                    if (скорость_abs > 0.1 || currentStop != null || !двери_закрыты || box.режим != 3)
+                    { _blockedTime = 0; return false; }
+                    _blockedTime += World.прошлоВремени;
+                    if (_blockedTime < 2) return false;
+                    _blockedTime = 1.5;
+                    foreach (Transport t in world.транспорты)
+                    {
+                        if (!(t is Трамвай tram) || tram.скорость_abs > 0.2 || Math.Abs(t.Координаты3D.y - Координаты3D.y) > 2) continue;
+                        var delta = t.position - position;
+                        if (delta.Modulus > 28) continue;
+                        double sin = Math.Sin(t.direction - direction);
+                        if (Math.Abs(sin) < 0.35) continue;
+                        double along = (delta.x * Math.Sin(direction) - delta.y * Math.Cos(direction)) / sin;
+                        if (along < 0 || along > t.length0 + 7) continue;
+                        double crossing = delta.x * Math.Cos(direction) + delta.y * Math.Sin(direction)
+                            + along * Math.Cos(t.direction - direction);
+                        double nose = модель.колёсныеПары[0].pos.x + ПереднийСвес();
+                        double shift = nose + (t.width + width * Math.Abs(Math.Cos(t.direction - direction)) + 0.65) / Math.Abs(sin) - crossing;
+                        if (shift < 0.45 || shift > 3 || !СвободноСзади(world, shift)) continue;
+                        _yieldTram = tram;
+                        _retreatStart = position;
+                        _retreatTime = 0;
+                        _retreatLeft = shift;
+                        break;
+                    }
+                    if (_yieldTram == null) return false;
+                }
+                ClearTurn();
+                поворотРуля = 0;
+                _filtered_v = 0;
+                double left = _retreatLeft - (position - _retreatStart).Modulus;
+                _retreatTime += World.прошлоВремени;
+                if (_retreatTime < 6 && left > 0.08 && двери_закрыты && СвободноСзади(world, left))
+                {
+                    box.режим = 1;
+                    box.положение_педалей = скорость_abs < Math.Min(0.8, Math.Sqrt(2 * left)) ? 0.4 : -0.75;
+                    return true;
+                }
+                _retreatLeft = 0;
+                stand_brake = true;
+                box.положение_педалей = -1;
+                if (скорость_abs < 0.08)
+                {
+                    скорость = 0;
+                    box.режим = 3;
+                    var delta = position - _yieldTram.position;
+                    double along = delta.x * Math.Cos(_yieldTram.direction) + delta.y * Math.Sin(_yieldTram.direction);
+                    if (along < -Math.Abs(_yieldTram.length1) - 5 || delta.Modulus > 32 ||
+                        !world.транспорты.Contains(_yieldTram) ||
+                        (_retreatTime > 12 && _yieldTram.скорость_abs < 0.1 && along > _yieldTram.length0 + width + 1))
+                    { _yieldTram = null; _blockedTime = 0; }
+                }
+                return true;
+            }
+
+            private bool _closingAtStop;
+            private void ClearTurn()
+            {
+                _turnLatch = 0;
+                _turnHoldTime = 0;
+                указатель_поворота = 0;
+            }
+            private int _lastHoldLog;
+
+            private void LogHold(double signal, double obstacle, double conflict, double stop, double wire)
+            {
+                if (this != DebugAttached || unchecked((uint)(Environment.TickCount - _lastHoldLog)) < 2000) return;
+                _lastHoldLog = Environment.TickCount;
+                Logger.Log("Bus.Hold", string.Format("signal={0:F1} obstacle={1:F1} conflict={2:F1} stop={3:F1} wire={4:F1}",
+                    signal, obstacle, conflict, stop, wire));
             }
 
             public override void АвтоматическиУправлять(World мир)
             {
                 stand_brake = false;
+                указатель_поворота = 0;
+                if (_closingAtStop)
+                {
+                    if (!двери_закрыты)
+                    {
+                        stand_brake = true;
+                        система_управления.автоматически_управлять(0, 0, -1);
+                        return;
+                    }
+                    _closingAtStop = false;
+                    if (currentStop != null && nextStop == currentStop)
+                    {
+                        stopIndex++;
+                        nextStop = null;
+                        базоваяОстановка = null;
+                    }
+                    currentStop = null;
+                    _timeSinceStopLeft = 0;
+                }
 
                 if (положение.Дорога == null)
                 {
@@ -450,32 +679,42 @@ namespace Trancity
                 Road road = положение.Дорога;
                 double pos = положение.расстояние;
 
-                // ★ Если стоим в парке — не рулим, не разгоняемся, ставим ручник.
                 bool вПаркеСейчас = ПаркСодержитПуть(road);
-                if (вПаркеСейчас && скорость_abs < 0.5)
+                bool проезд = вПаркеСейчас && СквознойРейс(мир, road);
+                if (вПаркеСейчас && !проезд && скорость_abs < 0.5)
                 {
-                    поворотРуля = 0.0;
+                    ClearTurn();
+                    СтоянкаВДепо();
+                    if (штанги != null)
+                        foreach (var pole in штанги)
+                        {
+                            pole.поднимается = false;
+                            pole.Провод = null;
+                        }
+                    поворотРуля = 0;
                     stand_brake = true;
                     система_управления.автоматически_управлять(0.0, 0.0, 0);
                     return;
                 }
-
-                if (рейс != null && мир.time < рейс.время_отправления)
+                if (!ЗакрытьДверьДепо())
                 {
                     stand_brake = true;
-                    включен = false;
-                    включены_фары = false;
+                    система_управления.автоматически_управлять(0, 0, 0);
+                    return;
+                }
+                // Не прерываем подъём штанг при ожидании сигнала, очереди или отправления.
+                ОбновитьШтанги(мир, road);
+                включены_фары = включен;
+                if (рейс != null && мир.time < рейс.время_отправления)
+                {
+                    // После загрузки на отстое цель по умолчанию указывает на ось дороги.
+                    // При отправлении проверяем зазор в своём ряду.
+                    if (!вПаркеСейчас)
+                        _currentTargetOffset = _committedLaneOffset = _lastTargetOffset = положение.отклонение;
+                    ClearTurn();
+                    stand_brake = true;
                     поворотРуля = 0.0;
-                    скорость = 0.0;   // мгновенная остановка при постановке в депо
-
-                    if (штанги != null)
-                    {
-                        foreach (var s in штанги)
-                        {
-                            s.поднимается = false;
-                            s.Провод = null;
-                        }
-                    }
+                    включены_фары = false;
 
                     система_управления.автоматически_управлять(0.0, 0.0, 0);
                     return;
@@ -537,7 +776,8 @@ namespace Trancity
                 {
                     _следующаяДорога = НайтиСледующуюДорогу(road);
 
-                    if (_следующаяДорога == null)
+                    bool terminus = рейс_index == рейс.pathes.Length - 1 && рейс.pathes[рейс_index] == road;
+                    if (!terminus && _следующаяДорога == null)
                     {
                         _следующаяДорога = ВосстановитьМаршрутПоПозиции(road, pos);
                     }
@@ -547,7 +787,7 @@ namespace Trancity
                     //   ближайшую к направлению движения. Лучше ехать по одной из
                     //   физических веток, чем целиком потерять маршрут — иначе
                     //   _следующаяДорога == null, и автобус сходит со сплайна.
-                    if (_следующаяДорога == null
+                    if (!terminus && _следующаяДорога == null
                         && road.следующиеДороги != null
                         && road.следующиеДороги.Length > 0)
                     {
@@ -603,71 +843,49 @@ namespace Trancity
                 if (рейс != null && рейс.tripStopList != null
                     && nextStop == null && stopIndex < рейс.tripStopList.Count)
                 {
-                    nextStop = рейс.tripStopList[stopIndex].stop;
-                    базоваяОстановка = nextStop;
-                    currentStop = nextStop;
+                    UpdateTripStops();
+
+
                     _lastSkippedStop = null;   // ← сброс, когда перешли к следующей остановке
                 }
 
-                // ★ Курс маршрута для стрелки КС. Если он задан — штанга на развилке
-                //   возьмёт ветку, ближайшую к этому курсу. Если нет (NaN) — сработает
-                //   классика Трансити (по ТЭД-состоянию).
-                double wantBearing = double.NaN;
-
-                if (_следующаяДорога != null)
-                {
-                    DoublePoint pEnd = road.НайтиКоординаты(road.Длина - 0.1, 0);
-                    DoublePoint pNext = _следующаяДорога.НайтиКоординаты(0.5, 0);
-                    DoublePoint v1 = pNext - pEnd;
-
-                    double candidateBearing;
-                    if (v1.Modulus > 0.5)
-                        candidateBearing = v1.Angle;
-                    else
-                    {
-                        double a0 = _следующаяДорога.направления[0];
-                        double a1 = _следующаяДорога.направления[1] + Math.PI;
-                        double d0 = Math.Abs(new DoublePoint(a0 - direction).Angle);
-                        double d1 = Math.Abs(new DoublePoint(a1 - direction).Angle);
-                        candidateBearing = (d0 < d1) ? a0 : a1;
-                    }
-
-                    // ★ Курс маршрута сообщаем штанге ТОЛЬКО когда маршрут реально
-                    //   отклоняется (>20°). На прямых и на «стрелках прямо» — не
-                    //   сообщаем, и стрелка решается по ТЭД (классика Трансити):
-                    //     ТЭД > 0  → прямая ветка,
-                    //     ТЭД ≤ 0  → ветка направо.
-                    //   Без этого AI на прямом маршруте всегда заставляет штангу
-                    //   идти прямо, даже когда ТЭД сброшен.
-                    double deviation = Math.Abs(new DoublePoint(candidateBearing - direction).Angle);
-                    //if (deviation > Math.PI / 9.0)
-                        if (deviation > 0.05)
-                            wantBearing = candidateBearing;
-                }
-
-                if (штанги != null)
-                    foreach (var s in штанги)
-                        if (s != null) s.желаемый_поворот = wantBearing;
-
 
                 double dStop = РасстояниеДоОстановки(road, pos);
-                double dSignal = РасстояниеДоСигнала(мир, road, pos, _следующаяДорога);
-                double dTram = РасстояниеДоТрамвая(мир, road, pos);
+                double dSignal = РасстояниеДоСигнала(road, pos, _следующаяДорога);
+                if (dSignal < 250)
+                    dSignal = SignalClearance(dSignal, ПереднийСвес(), width, direction - road.НайтиНаправление(pos));
+                // Не позволяем переднему углу пересечь линию даже при поздней смене фазы.
+                if (dSignal < 250 && скорость > 0 && World.прошлоВремени > 0)
+                    скорость = Math.Min(скорость, SignalSpeedLimit(dSignal, World.прошлоВремени));
+                bool signalBrake = ТормозитьПередСигналом(dSignal);
+                if (signalBrake) stand_brake = true;
+                if (ОсвободитьПути(мир)) return;
+                double conflict = ДоКонфликта(мир, _следующаяДорога);
+                if (railClearance < 20000 && скорость > 0 && World.прошлоВремени > 0)
+                    скорость = Math.Min(скорость, SignalSpeedLimit(railClearance, World.прошлоВремени));
                 double dEndOfRoad = road.Длина - pos;
 
+                ВыбратьМестоОтстоя(мир, road, pos);
+                if (_parkingTrip != null) _currentTargetOffset = ПодПроводом(_parkingOffset);
+                double berth = TerminalClearance(мир, road, pos);
+                if (berth <= 0.5 && скорость_abs < 0.3)
+                {
+                    включены_фары = false;
+                    ClearTurn();
+                    stand_brake = true;
+                    _filtered_v = 0;
+                    система_управления.автоматически_управлять(0, 0, -1);
+                    return;
+                }
+                if (проезд)
+                    _currentTargetOffset = ПроездВПарке(road, pos);
+                double dObstacleMyLane = Math.Min(ЗазорВпереди(мир),
+                    Math.Min(ОценитьСмещение(road, pos, положение.отклонение),
+                             ОценитьСмещение(road, pos, _currentTargetOffset)));
 
-                // ★ ЕДИНЫЙ вызов ОценитьСмещение — тот же, что в ВыбратьЦелевуюПолосу.
-                //   Используем ЦЕЛЕВОЕ смещение, чтобы тормозить перед тем, к чему
-                //   реально едем. Если мы ещё не доехали — берём физическое.
-                double checkOff = Math.Abs(положение.отклонение - _currentTargetOffset) < 1.0
-                    ? _currentTargetOffset
-                    : положение.отклонение;
-
-                double dObstacleMyLane = ОценитьСмещение(road, pos, checkOff);
-
-
-
-
+                // Резерв на отпускание газа и нарастание тормозного усилия.
+                double free = Math.Max(0.0, dObstacleMyLane - 3.0 - 0.65 * скорость_abs);
+                double obstacleCap = Math.Sqrt(2.0 * 1.5 * free);
                 // ────── Целевая скорость ──────
                 double v = AIHelpers.MaxSpeed;
 
@@ -684,58 +902,40 @@ namespace Trancity
                     if (v > safeV) v = safeV;
                 }
 
-                if (dSignal > 0.0 && dSignal < 250.0)
+                double signalCap = double.PositiveInfinity;
+                if (dSignal < 250)
                 {
-                    v = Math.Min(v, AIHelpers.SpeedForBraking(dSignal, AIHelpers.DecelSignal, AIHelpers.BufferSignal));
-
-                    double safeSignalV = Math.Sqrt(2.0 * 0.9 * Math.Max(0.0, dSignal - 2.0));
-                    if (v > safeSignalV) v = safeSignalV;
+                    double room = Math.Max(0, dSignal - AIHelpers.BufferSignal);
+                    // Запас на отпускание тяги и нарастание тормозного усилия.
+                    signalCap = Math.Sqrt(0.45 * 0.45 + 1.8 * room) - 0.45;
+                    v = Math.Min(v, signalCap);
                 }
                 
                 
-                // ★ Если мы уже сместились в сторону (|off|>2) — значит мы в
-                //   процессе объезда, препятствие в стороне, а не впереди.
-                //   Тормозим позже — от 30 м, не от 60.
-
-                //double obstDist = Math.Abs(положение.отклонение) > 2.0 ? 30.0 : 60.0;
-
-                double obstDist = 60.0;   // было: |off|>2 ? 30 : 60
-                if (dObstacleMyLane < obstDist)
+                v = Math.Min(v, obstacleCap);
+                if (free <= 0.0 || dObstacleMyLane <= 3.2)
                 {
-                    v = Math.Min(v, AIHelpers.SpeedForBraking(
-                        dObstacleMyLane,
-                        AIHelpers.DecelObstacle,
-                        AIHelpers.BufferObstacle));
-                }
-
-                // ★ ОценитьСмещение УЖЕ учитывает поперечный зазор. Если он вернул
-                //   малое расстояние — мы реально упираемся, независимо от того,
-                //   насколько мы смещены от осевой. Никакого "!overtaking".
-                if (dObstacleMyLane < 6.0)
-                {
-                    v = 0.0;
-                    _filtered_v = 0.0;          // ★ иначе АКПП продолжает ползти
+                    _filtered_v = 0.0;
+                    _stuckFrames = 0;
                     stand_brake = true;
+                    LogHold(dSignal, dObstacleMyLane, conflict, dStop, double.PositiveInfinity);
                     система_управления.автоматически_управлять(0.0, 5.0, -1);
+                    if (система_управления is Система_управления.КП_Авто gearbox)
+                        gearbox.положение_педалей = -1.0;
                     return;
                 }
-
-                // ★ Пропуск трамвая. Трамвай имеет приоритет на пересечениях.
-                //   Логика:
-                //     - до 40 м — плавно тормозим;
-                //     - до 10 м — стоим и ждём.
-                if (dTram < 40.0)
-                {
-                    v = Math.Min(v, AIHelpers.SpeedForBraking(
-                        dTram, AIHelpers.DecelObstacle, AIHelpers.BufferObstacle));
-                }
-                if (dTram < 10.0)
-                {
-                    v = 0.0;
+                // Учитываем время сброса тяги и набора тормозных позиций.
+                double crossingRoom = Math.Min(berth, Math.Max(0, conflict - 1.0));
+                double crossingCap = Math.Sqrt(0.65 * 0.65 + 2 * crossingRoom) - 0.65;
+                if (conflict <= 1.05 && скорость_abs < 0.2)
                     stand_brake = true;
-                    система_управления.автоматически_управлять(0.0, 5.0, -1);
-                    return;
+                // Последний рубеж, только если уже на этом шаге будет занят габарит.
+                if (conflict <= скорость_abs * World.прошлоВремени && скорость > 0)
+                {
+                    stand_brake = true;
+                    скорость = 0;
                 }
+
 
                 double vLen = length0 + length1;
                 if (vLen < 5.0) vLen = 12.0;
@@ -785,29 +985,10 @@ namespace Trancity
                     double ang = AIHelpers.ОтклонениеПродолжения(road, _следующаяДорога);
                     bool sharpTurn = Math.Abs(ang) > Math.PI / 3.0;
                     if (!onHill || sharpTurn)
-                        v = Math.Min(v, AIHelpers.SpeedForTurn(ang, dEndOfRoad));
-                }
-
-                // ────── Тормоз у стыка сплайнов ──────
-                // ★ Раньше условие было road.следующиеДороги.Length > 0,
-                //   то есть тормозил у каждого одиночного коннектора — а
-                //   длинная улица, разбитая на 20 сплайнов, гасила скорость
-                //   20 раз. Теперь тормозим ТОЛЬКО перед настоящим
-                //   многосторонним перекрёстком (Length > 1).
-                // ★ На горке не тормозим вообще — троллейбус должен
-                //   въехать на неё с запасом хода.
-                if (!onHill && road.следующиеДороги.Length > 1)
-                {
-                    if (dEndOfRoad < 40.0 && v > 7.0) v = 7.0;   // ≈25 км/ч
-                    if (dEndOfRoad < 20.0 && v > 5.0) v = 5.0;   // ≈18 км/ч
-                    if (dEndOfRoad < 10.0 && v > 3.5) v = 3.5;   // ≈12 км/ч
-                                                                 // ★ На стыке КС штанга переключается на следующий провод.
-                                                                 //   Ей нужен запас времени, поэтому даже на одиночных стыках
-                                                                 //   (следующиеДороги.Length == 1) ограничиваем скорость.
-                                                                 //   Раньше ограничение работало только у развилок.
-                    if (dEndOfRoad < 25.0 && v > 6.0) v = 6.0;   // ≈22 км/ч
-                    if (dEndOfRoad < 10.0 && v > 4.0) v = 4.0;   // ≈14 км/ч
-
+                        {
+                        double turnSpeed = AIHelpers.SpeedForTurn(ang, 0);
+                        v = Math.Min(v, Math.Sqrt(turnSpeed * turnSpeed + 2.4 * Math.Max(0, dEndOfRoad - 5)));
+                    }
                 }
 
                 // ────── Тормоз у перекрёстка с реальным поворотом ──────
@@ -819,15 +1000,6 @@ namespace Trancity
 
                 if (ПаркСодержитПуть(road))
                     v = Math.Min(v, AIHelpers.MaxSpeedDepot);
-
-                // ★ slope-буст — используем уже посчитанный slope.
-                if (slope > 0.005 && dEndOfRoad > 40.0)
-                {
-                    double slopeBoost = 1.0 + slope * 6.0;
-                    if (slopeBoost > 3.0) slopeBoost = 3.0;
-                    v *= slopeBoost;
-                }
-
 
                 // ────── Стоянка ──────
 
@@ -906,11 +1078,9 @@ namespace Trancity
                                     ОткрытьДвери(false);
                                     осталось_стоять = 0;
                                     стоим_с_закрытыми_дверями = false;
-                                    stopIndex++;
-                                    nextStop = null;
-                                    currentStop = null;
-                                    базоваяОстановка = null;
-                                    _timeSinceStopLeft = 0.0;
+                                    _closingAtStop = true;
+                                    ClearTurn();
+
                                 }
                             }
                         }
@@ -921,7 +1091,7 @@ namespace Trancity
                             //   чтобы успеть до конца зоны.
                             double vStop = Math.Sqrt(2.0 * 1.8 * Math.Max(0.0, dStop - 0.3));
                             v = Math.Min(v, vStop);
-                            stand_brake = false;
+                            stand_brake |= signalBrake;
                         }
                     }
                     else if (dStop < STOP_ZONE_FAR)
@@ -971,6 +1141,7 @@ namespace Trancity
                 if (всеОстановкиОбслужены && наПоследнемТреке && dEndOfRoad <= 3.0
                     && !ПаркСодержитПуть(road))
                 {
+                    включены_фары = false;
                     if (_terminusLoggedTrip != рейс)
                     {
                         _terminusLoggedTrip = рейс;
@@ -979,6 +1150,7 @@ namespace Trancity
                             + "' idx=" + рейс_index + "/" + (рейс.pathes.Length - 1)
                             + " dEnd=" + dEndOfRoad.ToString("0.0"));
                     }
+                    ClearTurn();
                     ОткрытьДвери(false);
                     поворотРуля = 0.0;
                     v = 0.0;
@@ -999,75 +1171,12 @@ namespace Trancity
                 // ────── Руль ──────
                 УправлятьРулём(road, pos, dEndOfRoad, dStop);
 
-                // ────── Штанги ──────
-                ОбновитьШтанги(мир, road);
-
-                // ★ Если штанги слетели — ИИ не должен ехать, пока не вернём.
-                //   Иначе ТС уходит от провода и поиск становится бессмысленным.
-                if (!штанги_подняты)
-                {
-                    _wireLostFrames++;
-
-                    // ★ Не реагируем на одиночный сбой — на изгибах штанга на 1–2 кадра
-                    //   может «мигнуть» между проводами. Реагируем после 5 кадров подряд.
-                    if (_wireLostFrames < 5)
-                    {
-                        // Продолжаем движение, но скорость сильно срезаем.
-                        v = Math.Min(v, 3.0);
-                    }
-                    else
-                    {
-                        // ★ Всё, что нужно — уже сделано выше (перед UpdateTripStops).
-                        //   Здесь только повторная страховка, без спама лога.
-                        if (_следующаяДорога == null
-                            && рейс != null
-                            && road.следующиеДороги != null
-                            && road.следующиеДороги.Length > 0)
-                        {
-                            Road best = null;
-                            double bestDiff = double.MaxValue;
-
-                            for (int k = 0; k < road.следующиеДороги.Length; k++)
-                            {
-                                Road r = road.следующиеДороги[k];
-                                if (r == null) continue;
-
-                                double diff = Math.Abs(new DoublePoint(
-                                    r.направления[1] - road.направления[1]).Angle);
-                            }
-
-                            _следующаяДорога = best;
-                        }
-                        if (штанги != null)
-                            foreach (var s in штанги) s.поднимается = false;
-
-                        // ★ Даём троллейбусу ползти 0.5 м/с ВПЕРЁД,
-                        //   пока штанга ищет провод. При движении вперёд
-                        //   штанга быстрее находит параллельный провод,
-                        //   чем стоя на месте.
-                        //   Откат назад УБРАН — он давал «кручение колёс».
-                        поворотРуля *= 0.9;
-                        stand_brake = false;
-
-
-                        if (_forceAxisFrames > 0)
-                        {
-                            _lastTargetOffset = 0.0;   // ★ сброс, чтобы после снятия
-                                                       //   флага не рвануло к старой цели
-                        }
-
-
-                        система_управления.автоматически_управлять(0.5, 5.0, -1);
-                        return;
-                    }
-                }
-                else
-                {
-                    _wireLostFrames = 0;
-                }
+                // При повторном захвате провода не отменяем подъём исправной штанги.
+                // Без тяги продолжаем учитывать сигнал, помехи и остановки.
+                if (!штанги_подняты) v = Math.Min(v, 3.0);
 
                 // ────── Отправка ──────
-                double distSend = dEndOfRoad;
+                double distSend = Math.Min(conflict, 250);
 
                 // ★ ВАЖНО: включаем dStop в distSend не только пока он положительный,
                 //   но и пока мы внутри зоны остановки (до -5 м). Иначе, едва переехав
@@ -1139,7 +1248,8 @@ namespace Trancity
                 {
                     want = _turnLatch;                 // ★ идём по дуге — сигнал держится
                 }
-                else if (nextStop != null && dStop > 0.0 && dStop < TURN_RANGE)
+                else if (nextStop != null && dStop > 0 && dStop < TURN_RANGE &&
+                    _currentTargetOffset < положение.отклонение - 0.35)
                 {
                     want = 1;                          // остановка справа
                 }
@@ -1154,6 +1264,13 @@ namespace Trancity
                     else if (angJ < -0.35) want = 1;
                 }
 
+                if (currentStop != null || (скорость_abs < 0.1 && (stand_brake || conflict < 4)))
+                {
+                    ClearTurn();
+                    want = 0;
+                }
+                else if (!turningNow && Math.Abs(_currentTargetOffset - положение.отклонение) > 0.5)
+                    want = _currentTargetOffset > положение.отклонение ? -1 : 1;
                 if (want != 0) аварийная_сигнализация = false;
                 указатель_поворота = want;
 
@@ -1205,7 +1322,7 @@ namespace Trancity
                     return;
                 }
 
-
+                v = Math.Min(v, Math.Min(_curveSpeedCap, obstacleCap));
 
                 double vBase = v;    // для лога — что было в самом начале
                 // ★ Раз в 2 секунды пишем состояние AI. Если что-то застряло — по логу
@@ -1233,7 +1350,7 @@ namespace Trancity
 
                 // ★ Аварийный выход: если скорость == 0 > 3 секунд при v > 1,
                 //   сбрасываем режим контроллера в D и даём короткий импульс газа.
-                if (v > 1.0 && Math.Abs(скорость) < 0.05)
+                if (!criticalObstacle && v > 1.0 && Math.Abs(скорость) < 0.05)
                 {
                     _stuckFrames++;
                     if (_stuckFrames > 90)   // ~3 сек при 30 FPS
@@ -1251,7 +1368,7 @@ namespace Trancity
                             к.режим = 3;              // D
                             к.положение_педалей = 0.5; // лёгкий газ
                         }
-                        stand_brake = false;
+                        stand_brake |= signalBrake;
                         _stuckFrames = 0;
                     }
                 }
@@ -1263,18 +1380,14 @@ namespace Trancity
                 // ★ На подъёме поднимаем позицию контроллера, но НЕ каждый кадр —
                 //   иначе 0→T1→T2 мелькают с частотой 30–60 Гц. Шаг раз в 0.4 сек
                 //   и плавное ступенчатое возрастание.
-                if (slope > 0.01 && скорость_abs < v - 2.0)
+                if (!criticalObstacle && slope > 0.01 && скорость_abs < v - 2.0)
                 {
                     if (Environment.TickCount - _lastSlopeBoostTick > 400)
                     {
                         _lastSlopeBoostTick = Environment.TickCount;
 
-                        if (система_управления is Система_управления.РКСУ_Троллейбус)
-                        {
-                            var р = (Система_управления.РКСУ_Троллейбус)система_управления;
-                            if (р.позиция_контроллера < 4) р.позиция_контроллера++;
-                        }
-                        else if (система_управления is Система_управления.КП_Авто)
+                        if (система_управления is Система_управления.КП_Авто)
+
                         {
                             var к = (Система_управления.КП_Авто)система_управления;
                             if (к.положение_педалей < 1.0) к.положение_педалей += 0.05;
@@ -1286,6 +1399,18 @@ namespace Trancity
                 //   Иначе любые мелкие колебания dStop/dSignal/dEndOfRoad немедленно
                 //   превращаются в скачки контроллера. На выходе — плавный набор
                 //   и сброс позиций (Х1 → Х2 → Х3 без мельканий).
+                double available = Math.Min(dObstacleMyLane - 3.0, conflict - 1.0);
+                if (dSignal < 250) available = Math.Min(available, dSignal - AIHelpers.BufferSignal);
+                if (nextStop != null && dStop > 0 && dStop < 250) available = Math.Min(available, dStop - 1);
+                double wireCap = _wireLimit = ОграничениеКС(available, out double waitDistance, out bool coast, out bool leftSwitch);
+                if (!double.IsInfinity(waitDistance))
+                {
+                    distSend = Math.Min(distSend, Math.Max(0.5, waitDistance));
+                    double brakingRoom = Math.Max(0, waitDistance - 0.65 * скорость_abs);
+                    crossingCap = Math.Min(crossingCap, Math.Sqrt(2 * brakingRoom));
+                    if (waitDistance < 0.5 && скорость_abs < 0.3) stand_brake = true;
+                }
+                v = Math.Min(v, Math.Min(wireCap, crossingCap));
                 if (Math.Abs(v - _filtered_v) > 5.0)
                     _filtered_v = v;   // большой скачок — принимаем сразу
                 else if (v < _filtered_v)
@@ -1293,9 +1418,18 @@ namespace Trancity
                 else
                     _filtered_v = _filtered_v * 0.75 + v * 0.25; // газ — плавно
 
+                _filtered_v = Math.Min(signalCap, Math.Min(_filtered_v, Math.Min(obstacleCap, Math.Min(wireCap, crossingCap))));
+                // Удерживаем остановившийся ПС до смены фазы. В начале следующего
+                // шага stand_brake сбрасывается, поэтому зелёный сразу разрешает ход.
+                if (dSignal <= AIHelpers.BufferSignal && скорость_abs < 0.2)
+                    stand_brake = true;
                 if (stand_brake) _filtered_v = 0.0;
+                if (_filtered_v < 0.1) LogHold(dSignal, dObstacleMyLane, conflict, dStop, waitDistance);
                 ЛогДвижения(road, pos, dStop, dObstacleMyLane, _filtered_v);
-                система_управления.автоматически_управлять(_filtered_v, distSend, -1);
+                система_управления.автоматически_управлять(_filtered_v, distSend, leftSwitch ? 0 : coast && скорость_abs > 0.3 ? 1 : -1);
+
+                if (система_управления is Система_управления.КП_Авто bus && скорость_abs >= 56.7 / 3.6)
+                    bus.положение_педалей = Math.Min(0, bus.положение_педалей);
             }
 
             // ============================================================
@@ -1407,166 +1541,38 @@ namespace Trancity
                 return (nextIdx < рейс.pathes.Length) ? рейс.pathes[nextIdx] : null;
             }
 
-            // ============================================================
-            //  Расстояние до остановки через проход по маршруту
-            // ============================================================
-            private double РасстояниеДоОстановки(Road road, double pos)
+            
+            private static double НормУгл(double a)
             {
-                if (nextStop == null) return 20000;
-                if (рейс == null || рейс.pathes == null) return 20000;
-
-                bool started = false;
-                double acc = 0;
-
-                for (int i = 0; i < рейс.pathes.Length; i++)
-                {
-                    Road r = рейс.pathes[i];
-                    if (r == null) continue;
-
-                    if (!started && r == road)
-                    {
-                        started = true;
-                        acc = -pos;
-                    }
-
-                    if (started)
-                    {
-                        // Ищем nextStop на этой дороге.
-                        foreach (object o in r.objects)
-                        {
-                            // ★ Только reference-equality. Сравнение по названию ловит чужую
-                            //   одноимённую остановку на параллельной дороге и даёт dStop вроде -14,2.
-                            if (o is Stop s && s == nextStop)
-                            {
-                                // direction — мировой курс ПС. Сравниваем с направлением
-                                // дороги у остановки, чтобы понять, едем мы по ней
-                                // «вперёд» или «назад» относительно направления[0].
-                                double roadDir = r.НайтиНаправление(nextStop.distance);
-                                double diff = Math.Abs(
-                                    new DoublePoint(roadDir - direction).Angle);
-                                bool forward = diff < Math.PI / 2.0;
-
-                                double distAlong = forward
-                                    ? nextStop.distance
-                                    : (r.Длина - nextStop.distance);
-
-                                double result = acc + distAlong;
-
-                                // ★ Всё, что дальше −40 м за остановкой, — либо мусор от чужой дороги,
-                                //   либо результат пересечения. Не даём такому значению управлять
-                                //   тормозом: возвращаем «далеко», логика skip не сработает, и автобус
-                                //   спокойно проедет дальше, а nextStop пересчитается на следующем кадре.
-                                if (result < -40.0) return 20000;
-
-                                return result;
-                            }
-                        }
-                        acc += r.Длина;
-                    }
-                }
-                return 20000;
+                while (a > Math.PI) a -= 2 * Math.PI;
+                while (a < -Math.PI) a += 2 * Math.PI;
+                return a;
             }
 
             // ============================================================
-            //  Расстояние до красного/жёлтого сигнала
-            // ============================================================
-            private double РасстояниеДоСигнала(World мир, Road road, double pos, Road nextRoad)
+            private bool СквознойРейс(World world, Road road)
             {
-                double best = 20000;
+                return рейс != null && world.time >= рейс.время_отправления && !в_парк &&
+                    рейс_index >= 0 && рейс_index + 1 < рейс.pathes.Length && рейс.pathes[рейс_index] == road;
+            }
 
-                // ─── Сигналы на текущей дороге ───
-                if (мир != null)
+            // Проверяем только достижимые под проводом полосы. При равном
+            // просвете держимся ближе к оси сквозного проезда.
+            private double ПроездВПарке(Road road, double pos)
+            {
+                double limit = Math.Max(0, Math.Min(7, road.НайтиШирину(pos) / 2 - width - 0.35));
+                double best = ПодПроводом(0);
+                if (Math.Abs(best) <= limit && ОценитьСмещение(road, pos, best) >= 100)
+                    return best;
+                double score = double.MinValue;
+                for (double offset = -limit; offset <= limit; offset += 0.5)
                 {
-                    if (мир.светофорныеСистемы != null)
-                    {
-                        foreach (var sys in мир.светофорныеСистемы)
-                        {
-                            if (sys == null || sys.светофорные_сигналы == null) continue;
-                            foreach (var ss in sys.светофорные_сигналы)
-                            {
-                                if (ss == null || ss.дорога != road) continue;
-                                if (ss.сигнал != Сигналы.Красный && ss.сигнал != Сигналы.Жёлтый) continue;
-
-                                double d = ss.расстояние - pos;
-                                if (d > 0.5 && d < best) best = d;
-                            }
-                        }
-                    }
-
-                    if (мир.сигнальныеСистемы != null)
-                    {
-                        foreach (var sys in мир.сигнальныеСистемы)
-                        {
-                            if (sys == null || sys.vsignals == null) continue;
-                            foreach (var vs in sys.vsignals)
-                            {
-                                if (vs == null || vs.положение.Дорога != road) continue;
-                                if (vs.система == null || vs.система.сигнал != Сигналы.Красный) continue;
-
-                                double d = vs.положение.расстояние - pos;
-                                if (d > -1.0 && d < best) best = d;
-                            }
-                        }
-                    }
+                    double lane = ПодПроводом(offset);
+                    if (Math.Abs(lane) > limit) continue;
+                    double value = Math.Min(100, ОценитьСмещение(road, pos, lane))
+                        - Math.Abs(lane) - 0.5 * Math.Abs(lane - положение.отклонение);
+                    if (value > score) { score = value; best = lane; }
                 }
-
-                // ─── Сигналы на следующей дороге ───
-                if (nextRoad != null)
-                {
-                    double baseDist = road.Длина - pos;
-                    if (baseDist < best && baseDist < 250.0 && мир != null)
-                    {
-                        if (мир.светофорныеСистемы != null)
-                        {
-                            foreach (var sys in мир.светофорныеСистемы)
-                            {
-                                if (sys == null || sys.светофорные_сигналы == null) continue;
-                                foreach (var ss in sys.светофорные_сигналы)
-                                {
-                                    if (ss == null || ss.дорога != nextRoad) continue;
-                                    if (ss.сигнал != Сигналы.Красный && ss.сигнал != Сигналы.Жёлтый) continue;
-
-                                    // ★ Если сигнал близко к началу следующей дороги (≤ 8 м) —
-                                    //   тормозим ДО въезда на неё, т.е. в конце текущей.
-                                    //   Иначе останавливаться «по ту сторону перекрёстка» — грубо.
-                                    double d;
-                                    if (ss.расстояние <= 8.0)
-                                        d = baseDist - 2.0;                // за 2 м до конца текущей
-                                    else
-                                        d = baseDist + ss.расстояние;
-
-                                    if (d < best) best = d;
-                                }
-                            }
-                        }
-
-                        if (мир.сигнальныеСистемы != null)
-                        {
-                            foreach (var sys in мир.сигнальныеСистемы)
-                            {
-                                if (sys == null || sys.vsignals == null) continue;
-                                foreach (var vs in sys.vsignals)
-                                {
-                                    if (vs == null || vs.положение.Дорога != nextRoad) continue;
-                                    if (vs.система == null || vs.система.сигнал != Сигналы.Красный) continue;
-
-                                    double d = baseDist + vs.положение.расстояние;
-                                    if (d < best) best = d;
-                                    // ★ Если сигнал близко к началу следующей дороги (≤ 8 м) —
-                                    //   тормозим ДО въезда на неё, т.е. в конце текущей.
-                                    //   Иначе останавливаться «по ту сторону перекрёстка» — грубо.
-                                    if (vs.положение.расстояние <= 8.0)
-                                        d = baseDist - 2.0;                // за 2 м до конца текущей
-                                    else
-                                        d = baseDist + vs.положение.расстояние;
-
-                                    if (d < best) best = d;
-                                }
-                            }
-                        }
-                    }
-                }
-
                 return best;
             }
 
@@ -1577,195 +1583,197 @@ namespace Trancity
                 return false;
             }
 
+            private void ОграничитьПоДуге(double k, double limit, double sumL2, double wheelbase,
+                double rearOverhang, double distance, ref double lo, ref double hi)
+            {
+                if (Math.Abs(k) < 1e-5) return;
+                double radius = 1.0 / Math.Abs(k);
+                // На дуге Rзад² = Rперед² - база². Для нескольких осей
+                // последовательно учитываем пролёты. Максимальный угол колёс 45°.
+                double inner = Math.Max(0.0, radius - limit);
+                double minFront = Math.Max(Math.Sqrt(inner * inner + sumL2), wheelbase * Math.Sqrt(2.0));
+                double bound = Math.Max(-limit, Math.Min(limit, radius - minFront));
+                // Ограничиваем вынос заднего и переднего углов кузова.
+                double outer = radius + limit;
+                double maxFront = Math.Sqrt(Math.Max(0.0, outer * outer + sumL2 - rearOverhang * rearOverhang));
+                // Наружный угол переднего свеса идёт по большей дуге, чем ось.
+                double f = ПереднийСвес();
+                maxFront = Math.Min(maxFront, Math.Sqrt(Math.Max(0.0, outer * outer - f * (2.0 * wheelbase + f))));
+                double lower = Math.Max(-limit, Math.Min(bound, radius - maxFront));
+                if (k > 0.0) lo = Math.Max(lo, lower);
+                else hi = Math.Min(hi, -lower);
+                if (k > 0.0) hi = Math.Min(hi, bound);
+                else lo = Math.Max(lo, -bound);
+
+                // Боковое ускорение до 2 м/с², на подходе торможение 1.5 м/с².
+                // На пологой дуге малая ширина полосы сама по себе не требует
+                // ползучего хода. Плавно снимаем ограничение с ростом радиуса.
+                double speed2 = 2.0 * (radius - bound);
+                if (bound - lower < 0.8)
+                    speed2 = Math.Min(speed2, 9.0 + 2.5 * Math.Max(0, radius - 25.0));
+                _curveSpeedCap = Math.Min(_curveSpeedCap, Math.Sqrt(speed2 + 3.0 * distance));
+            }
+
+            private static double КривизнаУч(Road r, double p, double probe)
+            {
+                if (r == null) return 0.0;
+
+                double p1 = Math.Max(0.0, Math.Min(p + probe, r.Длина));
+                double p0 = Math.Max(0.0, p1 - probe);
+                double ds = p1 - p0;
+                if (ds < 0.5) return 0.0;
+                return НормУгл(r.НайтиНаправление(p1) - r.НайтиНаправление(p0)) / ds;
+            }
+
+            private double _axWorstOver = -99.0;
+            private int _axWorstSign = 0;
 
             private int _curveLogTick = 0;
+
             private double _steerTargetFinal = 0.0;
+            private double _curveSpeedCap = 99.0;
+            private int _axLogTick = 0;
 
             // ============================================================
             //  Руление с lookahead
             // ============================================================
             private void УправлятьРулём(Road road, double pos, double dEndOfRoad, double dStop)
             {
-                // На стоянке руль не накручиваем.
+                // При высокой частоте кадров системный таймер иногда не меняется.
+                if (World.прошлоВремени <= 0.0) return;
+                if (_lastLaneRoad != road || (stand_brake && скорость_abs < 0.1))
+                {
+                    _prevOffErr = double.NaN;
+                    _offErrRate = 0.0;
+                }
                 if (stand_brake && скорость_abs < 0.1)
                 {
                     double rate0 = 1.0 * World.прошлоВремени;
                     if (поворотРуля > 0.0) { поворотРуля -= rate0; if (поворотРуля < 0.0) поворотРуля = 0.0; }
                     else if (поворотРуля < 0.0) { поворотРуля += rate0; if (поворотРуля > 0.0) поворотРуля = 0.0; }
                     _steerTargetFinal = _currentTargetOffset;
+                    _curveSpeedCap = 99.0;
+                    _dbgSteerParts = "hold";
                     return;
                 }
 
-                double vehicleLength = length0 + length1;
-                if (vehicleLength < 5.0) vehicleLength = 12.0;
-                double lengthFactor = vehicleLength / 12.0;
-                if (lengthFactor < 1.0) lengthFactor = 1.0;
-                if (lengthFactor > 1.8) lengthFactor = 1.8;
-
-                double targetOffset = ВыбратьЦелевуюПолосу(road, pos, dStop);
-
-                // Прижим к остановке: 45 м, smoothstep.
-                if (nextStop != null && dStop > -2.0 && dStop < 45.0)
-                {
-                    double right = ПраваяПолоса(road, pos);
-                    double t = 1.0 - Math.Max(0.0, dStop) / 45.0;
-                    t = t * t * (3.0 - 2.0 * t);
-                    targetOffset += (right - targetOffset) * t;
-                }
+                double vLen = length0 + length1;
+                if (vLen < 5.0) vLen = 12.0;
+                double lenF = Math.Max(1.0, Math.Min(1.8, vLen / 12.0));
 
                 double halfW = road.НайтиШирину(pos) / 2.0;
 
-                // ═══ Мера сноса сочленений: Σ квадратов РЕАЛЬНЫХ пролётов ═══
-                // ★ model.колёсныеПары[i].pos.x — ЛОКАЛЬНАЯ координата внутри своей секции
-                //   (часть), поэтому разность pos.x соседних осей НЕ равна пролёту.
-                //   Меряем по фактическим мировым центрам осей.
-                double sumL2 = 36.0;
-                double L = 6.0;
+                // ── реальные пролёты и колея (мировые координаты, не model.pos.x) ──
+                int nPairs = _колёса.Length / 2;
+                int np = Math.Max(1, nPairs);
+                DoublePoint[] ac = new DoublePoint[np];
+                double[] span = new double[np];
+                double sumL2 = 36.0, L = 6.0, halfTrack = 0.0;
+                for (int i = 0; i < nPairs; i++)
                 {
-                    int nPairs = _колёса.Length / 2;
-                    if (nPairs >= 2)
-                    {
-                        DoublePoint[] ac = new DoublePoint[nPairs];
-                        for (int i = 0; i < nPairs; i++)
-                            ac[i] = (_колёса[2 * i].координаты + _колёса[2 * i + 1].координаты).XZPoint / 2.0;
+                    ac[i] = (_колёса[2 * i].координаты + _колёса[2 * i + 1].координаты).XZPoint / 2.0;
+                    double tr = (_колёса[2 * i].координаты - _колёса[2 * i + 1].координаты).XZPoint.Modulus * 0.5;
+                    if (tr > halfTrack) halfTrack = tr;
+                }
+                double s2 = 0.0;
+                for (int i = 1; i < nPairs; i++)
+                {
+                    span[i] = Math.Max(0.5, (ac[i] - ac[i - 1]).Modulus);
+                    s2 += span[i] * span[i];
 
-                        double s = 0.0;
-                        for (int i = 1; i < nPairs; i++)
-                        {
-                            double span = (ac[i] - ac[i - 1]).Modulus;
-                            s += span * span;
-                            if (i == 1) L = span;          // база головы — для feedforward
-                        }
-                        if (s > 16.0) sumL2 = s;
-                        if (L < 2.0) L = 6.0;
-                    }
+
+                    if (i == 1) L = span[i];
+                }
+                if (s2 > 16.0) sumL2 = s2;
+                if (L < 2.0) L = 6.0;
+                if (halfTrack < 0.6) halfTrack = 1.0;
+                double myHalf = Math.Max(1.0, Math.Min(1.6, width));
+                double gauge = Math.Max(halfTrack, myHalf);
+                double targetOffset = ПаркСодержитПуть(road) ? _currentTargetOffset
+                    : _parkingTrip != null ? ПодПроводом(_parkingOffset)
+                    : ВыбратьЦелевуюПолосу(road, pos, dStop);
+                if (TerminalQueue && _parkingTrip == null) targetOffset = ПодПроводом(положение.отклонение);
+
+                // Упреждение нужно для выбора полосы и скорости. Руль следует
+                // касательной в точке передней оси даже на стыке двух дуг.
+                double rearOverhang = 0.0;
+                DoublePoint[] rearPoints = хвосты.Length == 0 ? модель.занятыеПоложения
+                    : модель.занятыеПоложенияХвостов[хвосты.Length - 1];
+                double rearX = модель.колёсныеПары[nPairs - 1].pos.x;
+                foreach (DoublePoint p in rearPoints) rearOverhang = Math.Max(rearOverhang, rearX - p.x);
+                double k = КривизнаУч(road, pos, 3.0);
+                double look = 18.0 * lenF;
+                double limit = Math.Max(0.0, halfW - gauge - 0.35);
+                double lo = -limit, hi = limit;
+                _curveSpeedCap = 99.0;
+                ОграничитьПоДуге(k, limit, sumL2, L, rearOverhang, 0.0, ref lo, ref hi);
+                if (_следующаяДорога != null && dEndOfRoad < look)
+                {
+                    double nextK = КривизнаУч(_следующаяДорога, 0.0, 3.0);
+                    double nextLimit = Math.Max(0.0, _следующаяДорога.НайтиШирину(0.0) / 2.0 - gauge - 0.35);
+                    double nextLo = -nextLimit, nextHi = nextLimit;
+                    ОграничитьПоДуге(nextK, nextLimit, sumL2, L, rearOverhang, Math.Max(0.0, dEndOfRoad), ref nextLo, ref nextHi);
+                    double w = Math.Min(1.0, (look - dEndOfRoad) / Math.Max(1.0, look - L - ПереднийСвес()));
+                    lo = Math.Max(lo, -limit + w * (nextLo + limit));
+                    hi = Math.Min(hi, limit + w * (nextHi - limit));
                 }
 
-                // ═══ Кривизна с упреждением: смотрим и на следующий сплайн ═══
-                double lookAhead = 18.0 * lengthFactor;
-                double curvNow = AIHelpers.КривизнаНа(road, pos, Math.Min(15.0, lookAhead));
-                double curv = curvNow;
-                if (_следующаяДорога != null && dEndOfRoad < lookAhead)
+                bool tight = hi - lo < 0.8 && (lo > -limit || hi < limit);
+                if (lo > hi)
                 {
-                    double curvNext = AIHelpers.КривизнаНа(_следующаяДорога, 0.0, Math.Min(15.0, lookAhead));
-                    double w = 1.0 - Math.Max(0.0, dEndOfRoad) / lookAhead;
-                    curv = curvNow * (1.0 - w) + curvNext * w;
+                    lo = hi = Math.Max(-limit, Math.Min(limit, (lo + hi) * 0.5));
+                    _curveSpeedCap = 3.0;
                 }
+                targetOffset = Math.Max(lo, Math.Min(hi, targetOffset));
+                // Сохраняем намерение сменить полосу, но продолжаем плавное
+                // перестроение от той цели, по которой действительно рулили.
+                _lastTargetOffset = _currentTargetOffset = _steerTargetFinal = targetOffset;
 
-                // ═══ Вынос головы НАРУЖУ поворота, чтобы хвост остался на полотне ═══
-                if (Math.Abs(curv) > 0.004 && vehicleLength > 13.0)
-                {
-                    double offTrack = sumL2 * Math.Abs(curv) * 0.5;
-                    if (offTrack > 4.0) offTrack = 4.0;     // было 3.5
-                    double bias = -Math.Sign(curv) * offTrack;
-                    double cand = targetOffset + bias;
-                    // Смещаем только К ЦЕНТРУ и не дальше осевой.
-                    if (Math.Abs(cand) < Math.Abs(targetOffset))
-                    {
-                        if (targetOffset < 0.0 && cand > 0.0) cand = 0.0;
-                        if (targetOffset > 0.0 && cand < 0.0) cand = 0.0;
-                        targetOffset = cand;
-                    }
-
-                    if (this == DebugAttached && Environment.TickCount - _curveLogTick > 1500)
-                    {
-                        _curveLogTick = Environment.TickCount;
-                        Logger.Log("Trol.Curve",
-                            "R=" + (1.0 / Math.Abs(curv)).ToString("0")
-                            + " L=" + L.ToString("0.0")
-                            + " len=" + vehicleLength.ToString("0.0")
-                            + " sumL2=" + sumL2.ToString("0")
-                            + " offTrack=" + offTrack.ToString("0.00")
-                            + " tgt=" + targetOffset.ToString("0.00")
-                            + " off=" + положение.отклонение.ToString("0.00")
-                            + " halfW=" + halfW.ToString("0.0"));
-                    }
-                }
-
-                double myHalf = Math.Max(0.8, Math.Min(1.6, width));
-
-                double laneLimit = Math.Max(0.0, halfW - (myHalf + 0.35));
-                if (targetOffset > laneLimit) targetOffset = laneLimit;
-                if (targetOffset < -laneLimit) targetOffset = -laneLimit;
-
-                // Манёвр должен быть плавным: цель не убегает от факта больше 2.5 м.
-                double errF = положение.отклонение - targetOffset;
-                if (errF > 2.5) targetOffset = положение.отклонение - 2.5;
-                if (errF < -2.5) targetOffset = положение.отклонение + 2.5;
-
-                _steerTargetFinal = targetOffset;
-
-                
-
-                // ═══ Feedforward с учётом смещения: автобус едет по R−|d|, а не по осевой ═══
-                double steerFF = 0.0;
-                double curvAbs = Math.Abs(curv);
-                if (curvAbs > 1e-6)
-                {
-                    double R = 1.0 / curvAbs;
-                    double d = положение.отклонение;
-                    // curv>0 (влево): центр слева → R_факт = R − d
-                    // curv<0 (вправо): центр справа → R_факт = R + d
-                    double Reff = R - Math.Sign(curv) * d;
-                    if (Reff < 3.0) Reff = 3.0;
-                    steerFF = -Math.Sign(curv) * Math.Atan(L / Reff);
-                }
-                if (steerFF > 0.55) steerFF = 0.55;   // было 0.28 — не хватало на R_факт≈11
-                if (steerFF < -0.55) steerFF = -0.55;
-
-                // ═══ Руление ═══
-                // ★ Курс кузова — это хорда между 1-й и 2-й осями, то есть касательная
-                //   в середине базы (на L/2 позади передней оси). Сравнение с касательной
-                //   в передней оси даёт постоянную ошибку ≈ L/(2R), которая на дуге
-                //   толкает ПС НАРУЖУ поворота. Берём опорную точку посередине базы.
-                double refPos = Math.Max(0.0, pos - L * 0.5);
-                double roadBearing = road.НайтиНаправление(refPos);
-                double headErr = -new DoublePoint(roadBearing - direction).Angle;
-
+                // Направление колёс = направление кузова минус поворотРуля.
+                // Разность уже включает угол между кузовом и касательной дуги.
+                double headErr = НормУгл(direction - road.НайтиНаправление(pos));
                 double offErr = положение.отклонение - targetOffset;
 
                 double dt = Math.Max(1e-3, World.прошлоВремени);
                 double raw = double.IsNaN(_prevOffErr) ? 0.0 : (offErr - _prevOffErr) / dt;
                 _prevOffErr = offErr;
                 if (double.IsNaN(raw) || double.IsInfinity(raw)) raw = 0.0;
-                _offErrRate = _offErrRate * 0.7 + raw * 0.3;
-                double steerDamp = +0.03 * _offErrRate;
-                if (steerDamp > 0.20) steerDamp = 0.20;
-                if (steerDamp < -0.20) steerDamp = -0.20;
+                // На прямой измеряем поперечную скорость по направлению колёс.
+                // Разность координат за прошлый кадр нельзя делить на время текущего.
+                bool straight = !road.кривая && dEndOfRoad > look && Math.Abs(offErr) < 0.25;
+                if (straight)
+                    raw = скорость_abs * Math.Sin(headErr - поворотРуля);
+                double alpha = 1.0 - Math.Exp(-dt / 0.055);
+                _offErrRate += alpha * (raw - _offErrRate);
+                double damp = 0.03 * _offErrRate;
+                if (damp > 0.20) damp = 0.20;
+                if (damp < -0.20) damp = -0.20;
 
-                double k = 0.6 / lengthFactor;
-                double steerOff = Math.Atan(k * offErr / Math.Max(2.0, скорость_abs));
-                const double OFF_CAP = 0.30;
-                if (steerOff > OFF_CAP) steerOff = OFF_CAP;
-                if (steerOff < -OFF_CAP) steerOff = -OFF_CAP;
+                double soff = Math.Atan((0.6 / lenF) * offErr / Math.Max(2.0, скорость_abs));
+                if (soff > 0.30) soff = 0.30;
+                if (soff < -0.30) soff = -0.30;
 
-                
-                double safeEdge = halfW - myHalf - 0.25;
-                double over = Math.Abs(положение.отклонение) - safeEdge;
-
+                double over = Math.Abs(положение.отклонение) + gauge - halfW + 0.10;
+                double steer = headErr + soff + damp;
                 if (over > 0.0)
                 {
-                    // ★ Мы уже за полотном. Гасим feedforward — сейчас важнее вернуться,
-                    //   а не держать радиус. При over≥1 он обнуляется полностью.
-                    steerFF *= Math.Max(0.0, 1.0 - over);
+                    double push = Math.Min(0.50, 0.10 + 0.35 * over);
+                    steer += Math.Sign(положение.отклонение) * push;
                 }
 
-                double steer = 0.85 * headErr + steerOff + steerDamp + steerFF;
-
-                if (this == DebugAttached)
-                    _dbgSteerParts =
-                        "R=" + (Math.Abs(curv) > 1e-6 ? (1.0 / Math.Abs(curv)).ToString("0") : "inf")
-                        + " ff=" + steerFF.ToString("0.00")
-                        + " head=" + headErr.ToString("0.00")
-                        + " soff=" + steerOff.ToString("0.00")
-                        + " damp=" + steerDamp.ToString("0.00")
-                        + " cmd=" + steer.ToString("0.00");
-
-                if (over > 0.0)
+                // Убираем мелкие перекладки только при устойчивом движении по полосе.
+                // На дуге, при перестроении и у края дороги сохраняем полную реакцию.
+                if (straight && over <= 0.0 && Math.Abs(steer) < 2.0 * Math.PI / 180.0
+                    && Math.Abs(поворотРуля) < 2.0 * Math.PI / 180.0)
                 {
-                    // ★ Возврат к полотну: ненулевая база + прогрессия.
-                    double push = Math.Min(0.50, 0.12 + 0.40 * over);
-                    steer += Math.Sign(положение.отклонение) * push;
+                    if (Math.Abs(offErr) < 0.05 && Math.Abs(headErr) < 0.0015
+                        && Math.Abs(_committedLaneOffset - targetOffset) < 0.05)
+                    {
+                        steer = 0.0;
+                        _offErrRate = 0.0;
+                    }
+                    else
+                        steer = поворотРуля + (steer - поворотРуля) * (1.0 - Math.Exp(-dt / 0.06));
                 }
 
                 if (steer > Math.PI / 4.0) steer = Math.PI / 4.0;
@@ -1773,7 +1781,45 @@ namespace Trancity
 
                 LogSteerIfStuck(steer, 0.0, 0.0);
 
-                double rate = 1.5 / lengthFactor;
+                if (this == DebugAttached)
+                {
+                    _dbgSteerParts =
+                        "R=" + (Math.Abs(k) > 1e-6 ? (1.0 / Math.Abs(k)).ToString("0") : "inf")
+                        + " tgt=" + targetOffset.ToString("0.00")
+                        + " head=" + headErr.ToString("0.00")
+                        + " soff=" + soff.ToString("0.00")
+                        + " damp=" + damp.ToString("0.00")
+                        + " cmd=" + steer.ToString("0.00");
+
+                    if (Math.Abs(k) > 0.01 && Environment.TickCount - _axLogTick > 1500)
+                    {
+                        _axLogTick = Environment.TickCount;
+                        var sb = new System.Text.StringBuilder();
+                        sb.Append("R=" + (1.0 / Math.Abs(k)).ToString("0")
+                            + " s=" + Math.Sign(k)
+                            + " L=" + L.ToString("0.0")
+                            + " sumL2=" + sumL2.ToString("0")
+                            + " gauge=" + gauge.ToString("0.00")
+                            + " halfW=" + halfW.ToString("0.0")
+                            + " win=[" + lo.ToString("0.00") + "," + hi.ToString("0.00") + "]"
+                            + (tight ? " TIGHT" : ""));
+                        double along = pos;
+                        for (int i = 0; i < nPairs; i++)
+                        {
+                            if (i > 0) along -= span[i];
+                            if (along < 0.0) { sb.Append(" a" + i + "=prev"); continue; }
+                            DoublePoint rp = road.НайтиКоординаты(along, 0.0);
+                            double bear = road.НайтиНаправление(along);
+                            DoublePoint v = ac[i] - rp;
+                            double lat = -v.x * Math.Sin(bear) + v.y * Math.Cos(bear);
+                            sb.Append(" a" + i + "=" + lat.ToString("0.00")
+                                + "/e" + (Math.Abs(lat) + gauge - halfW).ToString("0.00"));
+                        }
+                        Logger.Log("Trol.Axle", sb.ToString());
+                    }
+                }
+
+                double rate = 1.8 / lenF;
                 if (поворотРуля < steer)
                 {
                     поворотРуля += rate * World.прошлоВремени;
@@ -1786,26 +1832,173 @@ namespace Trancity
                 }
             }
 
+            /// <summary>
+            /// Поперечное смещение точки относительно осевой той дороги, на которой
+            /// она реально находится. along &lt; 0 — уходим назад по предыдущиеДороги.
+            /// Это ключ: хвостовые оси на стыке ещё сидят на ПРЕДЫДУЩЕМ сплайне.
+            /// </summary>
+            private static double СмещениеОси(Road road, double along, DoublePoint pt, out double halfWAt)
+            {
+                halfWAt = 6.0;
+                Road r = road;
+                double a = along;
+                int guard = 0;
+                while (a < 0.0 && r != null && r.предыдущиеДороги != null
+                       && r.предыдущиеДороги.Length > 0 && guard < 4)
+                {
+                    DoublePoint st = r.НайтиКоординаты(0.0, 0.0);
+                    Road best = null; double bd = double.MaxValue;
+                    for (int i = 0; i < r.предыдущиеДороги.Length; i++)
+                    {
+                        var p = r.предыдущиеДороги[i];
+                        if (p == null) continue;
+                        double d = (p.НайтиКоординаты(p.Длина, 0.0) - st).Modulus;
+                        if (d < bd) { bd = d; best = p; }
+                    }
+                    if (best == null) break;
+                    r = best; a += r.Длина; guard++;
+                }
+                if (r == null) return 0.0;
+                if (a < 0.0) a = 0.0;
+                if (a > r.Длина) a = r.Длина;
+                halfWAt = r.НайтиШирину(a) / 2.0;
+                DoublePoint rp = r.НайтиКоординаты(a, 0.0);
+                double bear = r.НайтиНаправление(a);
+                DoublePoint v = pt - rp;
+                return -v.x * Math.Sin(bear) + v.y * Math.Cos(bear);
+            }
+
             // ============================================================
             //  Штанги
             // ============================================================
+            // Обе головки проходят парную стрелку в разные моменты. Запоминаем
+            // направление выхода, а не индекс, зависящий от порядка проводов.
+            private Контактный_провод _wireFork, _wireExit;
+            private Trip _wireTrip;
+            private int _wirePathIndex;
+
+            // При смене сплайна положение оси и счётчик рейса обновляются не одновременно.
+            // Привязка штанг не должна менять прогресс рейса или список остановок.
+            private int УчастокРейсаКС(Road[] path, DoublePoint axle, out double along)
+            {
+                along = положение.расстояние;
+                if (path == null || path.Length == 0) return -1;
+                int current = Math.Max(0, Math.Min(path.Length - 1, рейс_index));
+                Road road = положение.Дорога;
+                // На кольцевой трассе одна дорога может встречаться несколько раз.
+                if (road != null)
+                {
+                    for (int step = 0; step <= 4; step++)
+                    {
+                        if (current + step < path.Length && path[current + step] == road) return current + step;
+                        if (current >= step && path[current - step] == road) return current - step;
+                    }
+                }
+
+                // На соединителе вне трассы ориентируемся на вход в ближайший
+                // следующий сплайн. Отрицательная координата учитывает путь до него.
+                double best = 45;
+                int index = -1;
+                for (int i = current; i < path.Length && i <= current + 4; i++)
+                {
+                    if (path[i] == null) continue;
+                    DoublePoint delta = path[i].НайтиКоординаты(0, 0) - axle;
+                    double distance = delta.Modulus;
+                    if (distance >= best || delta.x * Math.Cos(direction) + delta.y * Math.Sin(direction) < -2) continue;
+                    best = distance;
+                    index = i;
+                }
+                if (index >= 0) along = -best;
+                return index;
+            }
+
+            internal Контактный_провод ВыбратьВеткуКС(Контактный_провод fork)
+            {
+                var branches = fork.следующие_провода;
+                Road[] path = рейс?.pathes;
+                DoublePoint axle = (_колёса[0].координаты + _колёса[1].координаты).XZPoint / 2.0;
+                int index = УчастокРейсаКС(path, axle, out double along);
+                bool onRoute = index >= 0;
+                if (onRoute && _wireTrip == рейс && Math.Abs(index - _wirePathIndex) <= 1 && _wireFork != null && _wireExit != null)
+                {
+                    if (_wireFork == fork) return _wireExit;
+                    if (fork.правый != _wireFork.правый &&
+                        (fork.конец - _wireFork.конец).Modulus < 2.0 &&
+                        Math.Abs(НормУгл(fork.направление - _wireFork.направление)) < 0.3)
+                    {
+                        Контактный_провод pair = null;
+                        double error = 0.25;
+                        foreach (var b in branches)
+                        {
+                            if (b == null || b.правый != fork.правый) continue;
+                            double delta = Math.Abs(НормУгл(b.направление - _wireExit.направление));
+                            if (delta < error) { error = delta; pair = b; }
+                        }
+                        if (pair != null) return pair;
+                    }
+                }
+
+                // Головка штанги позади передней оси. Сравниваем трассы с учётом
+                // этого расстояния, в том числе когда ось уже вошла в поворот.
+                double lead = Math.Min(22.0, (axle - fork.конец).Modulus);
+                Контактный_провод best = null;
+                double bestScore = double.MaxValue;
+                foreach (var branch in branches)
+                {
+                    if (branch == null || branch.правый != fork.правый) continue;
+                    var wire = branch;
+                    double start = 0.0, score = 0.0, weight = 0.0;
+                    int hops = 0, j = index;
+                    double pos = along - lead;
+                    // Короткое перо стрелки часто направлено в сторону даже на
+                    // прямом ходе. Смотрим продолжение до следующего разветвления.
+                    // На затяжных подходах ветки могут идти параллельно более 60 м.
+                    for (int d = 3; d <= 114; d += 3)
+                    {
+                        pos += 3.0;
+                        while (wire != null && start + wire.длина < d)
+                        {
+                            var next = wire.следующие_провода;
+                            if (++hops > 48 || next == null || next.Length != 1) { wire = null; break; }
+                            start += wire.длина;
+                            wire = next[0];
+                        }
+                        if (wire == null) break;
+                        double bearing = direction;
+                        double lateral = 0;
+                        if (onRoute)
+                        {
+                            while (j < path.Length && path[j] != null && pos > path[j].Длина)
+                                pos -= path[j++].Длина;
+                            if (j >= path.Length || path[j] == null) break;
+                            if (pos < 0) continue;
+                            bearing = path[j].НайтиНаправление(pos);
+                            DoublePoint point = wire.начало + new DoublePoint(wire.направление) * (d - start);
+                            DoublePoint delta = point - path[j].НайтиКоординаты(pos, положение.отклонение);
+                            lateral = Math.Abs(delta.y * Math.Cos(bearing) - delta.x * Math.Sin(bearing));
+                        }
+                        double w = d < 12 ? 0.25 : 1.0;
+                        score += w * (Math.Abs(НормУгл(wire.направление - bearing)) + 0.04 * Math.Min(12, lateral));
+                        weight += w;
+                    }
+                    double value = weight > 0 ? score / weight : Math.Abs(НормУгл(branch.направление - direction));
+                    if (value < bestScore) { bestScore = value; best = branch; }
+                }
+                _wireTrip = рейс;
+                _wirePathIndex = index;
+                _wireFork = fork;
+                _wireExit = best;
+                return best;
+            }
+
             private void ОбновитьШтанги(World мир, Road road)
             {
                 if (штанги == null || штанги.Length == 0) { включен = true; return; }
 
-                bool inDepot = ПаркСодержитПуть(road);
                 bool allGood = true;
 
                 foreach (var s in штанги)
                 {
-                    if (inDepot)
-                    {
-                        s.поднимается = false;
-                        s.Провод = null;
-                        allGood = false;
-                        continue;
-                    }
-
                     // ★ Обесточенный провод НЕ сбрасываем — по нему надо физически ехать.
                     //   Питание проверяется отдельно через штанги_обесточены / обесточен.
                     if (s.Провод == null)
@@ -1815,30 +2008,10 @@ namespace Trancity
 
                     if (s.Провод == null)
                     {
-                        s._wire_lost_frames++;
-
-                        //  На изгибах
-                        //   и стрелках КС провод может «пропасть» на 1–1.5 сек —
-                        //   штанга не успевала его перехватить.
-                        if (s._wire_lost_frames < 90)
-                        {
-                            allGood = false;
-                            continue;
-                        }
-
-                        s._wire_lost_frames = 0;
-                        s.поднимается = false;
                         allGood = false;
                         continue;
                     }
-                    else
-                    {
-                        s._wire_lost_frames = 0;
-                    }
-
-                    // Провод есть — поднимаем, если ещё не поднята.
-                    if (!s.Поднята)
-                        s.поднимается = true;
+                    s.поднимается = true;
                 }
 
                 включен = allGood;

@@ -36,17 +36,18 @@ namespace Common
 			public string[] textureFilenames;
 		}
 
-        private struct RenderStruct : IComparable
+        private struct RenderStruct : IComparable<RenderStruct>
         {
             public Material material;
             public Texture texture;
             public Mesh mesh;
             public int subset;
             public Matrix matrix;
-            public bool isPreview;   // ★
+            public bool isPreview;
+            public bool highlightedRoad;
 
             public RenderStruct(Material material, Texture texture, Mesh mesh,
-                                int subset, Matrix matrix, bool isPreview = false)
+                int subset, Matrix matrix, bool isPreview = false, bool highlightedRoad = false)
             {
                 this.material = material;
                 this.texture = texture;
@@ -54,18 +55,20 @@ namespace Common
                 this.subset = subset;
                 this.matrix = matrix;
                 this.isPreview = isPreview;
+                this.highlightedRoad = highlightedRoad;
             }
 
-            public int CompareTo(object obj)
+            public int CompareTo(RenderStruct b)
             {
-                if (!(obj is RenderStruct)) throw new ArgumentException();
                 RenderStruct a = this;
-                RenderStruct b = (RenderStruct)obj;
 
                 // ★ Превью — всегда в конец очереди. Так SetRenderState(ZEnable)
                 //   переключается максимум дважды за кадр.
                 if (a.isPreview != b.isPreview)
                     return a.isPreview.CompareTo(b.isPreview);
+                // При равной глубине выделенный путь виден, но объекты выше него сохраняются.
+                if (a.highlightedRoad != b.highlightedRoad)
+                    return a.highlightedRoad.CompareTo(b.highlightedRoad);
 
                 // 1) Текстура — главный ключ.
                 if (!ReferenceEquals(a.texture, b.texture))
@@ -75,8 +78,8 @@ namespace Common
                                       .GetHashCode(b.texture));
 
                 // 2) Материал.
-                if (a.material.Ambient.ToArgb() != b.material.Ambient.ToArgb())
-                    return a.material.Ambient.ToArgb().CompareTo(b.material.Ambient.ToArgb());
+                int ambient = a.material.Ambient.ToArgb().CompareTo(b.material.Ambient.ToArgb());
+                if (ambient != 0) return ambient;
 
                 // 3) Меш — последний ключ.
                 return System.Runtime.CompilerServices.RuntimeHelpers
@@ -122,6 +125,41 @@ namespace Common
 		private Mesh _mesh;
 
         public Material? CustomMaterial = null;
+        internal bool EditorSelected;
+        internal bool HasEditorMesh => _mesh != null;
+
+        internal bool HitFromAbove(DoublePoint cursor, Matrix transform, double top)
+        {
+            if (_mesh == null || _mesh.Disposed) return false;
+            var origin = new Vector3((float)cursor.x, (float)top, (float)cursor.y);
+            var local = Vector3.TransformCoordinate(origin, Matrix.Invert(transform));
+            return _mesh.Intersects(new Ray(local, -Vector3.UnitY));
+        }
+
+        protected static void SwapField<T>(ref T a, ref T b)
+        {
+            T tmp = a;
+            a = b;
+            b = tmp;
+        }
+
+        // Геометрия и материалы меняются вместе, привязки и положение остаются у экземпляра.
+        protected void SwapGeometry(MeshObject other)
+        {
+            SwapField(ref filename, ref other.filename);
+            SwapField(ref meshDir, ref other.meshDir);
+            SwapField(ref _mesh, ref other._mesh);
+            SwapField(ref _meshMaterials, ref other._meshMaterials);
+            SwapField(ref _meshTextures, ref other._meshTextures);
+            SwapField(ref _meshTextureFilenames, ref other._meshTextureFilenames);
+        }
+
+        internal bool EditorOverlay;
+        protected Material SelectionMaterial()
+        {
+            var tint = EditorOverlay ? System.Drawing.Color.DeepSkyBlue : System.Drawing.Color.Blue;
+            return new Material { Diffuse = tint, Emissive = tint };
+        }
 
         public string meshDir = "";
 
@@ -133,11 +171,11 @@ namespace Common
 
 		protected Texture[] _meshTextures;
 
-		private static ArrayList _meshFileStructs = new ArrayList();
+		private static readonly Dictionary<string, MeshFileStruct> _meshFileStructs = new Dictionary<string, MeshFileStruct>();
 
 		private static List<RenderStruct> _renderList = new List<RenderStruct>();
 
-		protected static List<TextureFileStruct> _textureFileStructs = new List<TextureFileStruct>();
+		private static readonly Dictionary<string, Texture> _textures = new Dictionary<string, Texture>();
 
 		public AABB bounding_box;
 
@@ -160,6 +198,85 @@ namespace Common
 
         // ★ Счётчики для диагностики рендера.
         public static int Stat_DrawCalls = 0;
+        // Разные бортовые номера часто поставляются с полными копиями файлов.
+        // Общая только геометрия. Пути текстур разрешаем в каталоге каждой модели.
+        private static readonly ResourceCache<VehicleMeshCache.Geometry> geometryByContent = new ResourceCache<VehicleMeshCache.Geometry>();
+        private static readonly ResourceCache<Texture> textureByContent = new ResourceCache<Texture>();
+        private static readonly Dictionary<string, string> sharedModels = IndexShared(System.Windows.Forms.Application.StartupPath, "Models");
+        private static readonly Dictionary<string, string> sharedTextures = IndexShared(System.Windows.Forms.Application.StartupPath, "Textures");
+        private static Dictionary<string, string> mapModels, mapTextures;
+        internal static void ReloadShared()
+        {
+            mapModels = CityPackage.Root == null ? null : IndexShared(CityPackage.Root, "Models");
+            mapTextures = CityPackage.Root == null ? null : IndexShared(CityPackage.Root, "Textures");
+        }
+        private static int reusedGeometry, reusedTextures;
+        public static string ReuseStats => "Shared geometry = " + reusedGeometry + ", shared textures = " + reusedTextures;
+
+        private static Dictionary<string, string> IndexShared(string baseDir, string folder)
+        {
+            var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string root = Path.Combine(baseDir, @"Data\Shared\" + folder);
+            if (!Directory.Exists(root)) return files;
+            try
+            {
+                foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+                {
+                    string name = Path.GetFileName(file);
+                    // При неоднозначном имени не подменяем ресурс случайным файлом.
+                    files[name] = files.ContainsKey(name) ? null : file;
+                }
+            }
+            catch (IOException) { files.Clear(); }
+            catch (UnauthorizedAccessException) { files.Clear(); }
+            return files;
+        }
+
+        private sealed class ResourceCache<T> where T : class
+        {
+            private readonly Dictionary<long, FileInfo> first = new Dictionary<long, FileInfo>();
+            private readonly Dictionary<string, T> resources = new Dictionary<string, T>();
+
+            private static string Digest(string filename)
+            {
+                using (var stream = File.OpenRead(filename))
+                using (var hash = new System.Security.Cryptography.SHA256Managed())
+                    return Convert.ToBase64String(hash.ComputeHash(stream));
+            }
+
+            // Не читаем уникальные файлы второй раз ради хеша.
+            public bool Find(string path, out string key, out T value)
+            {
+                key = path;
+                value = null;
+                try
+                {
+                    var file = new FileInfo(path);
+                    FileInfo original;
+                    if (!first.TryGetValue(file.Length, out original))
+                    {
+                        first.Add(file.Length, file);
+                        key = file.FullName;
+                        return false;
+                    }
+                    T previous;
+                    if (resources.TryGetValue(original.FullName, out previous))
+                    {
+                        var current = new FileInfo(original.FullName);
+                        if (current.Exists && current.Length == file.Length && current.LastWriteTimeUtc == original.LastWriteTimeUtc)
+                            resources[Digest(original.FullName)] = previous;
+                        resources.Remove(original.FullName);
+                    }
+                    key = Digest(path);
+                    return resources.TryGetValue(key, out value);
+                }
+                catch (IOException) { return false; }
+                catch (UnauthorizedAccessException) { return false; }
+            }
+
+            public void Add(string key, T value) { resources[key] = value; }
+        }
+
         public static int Stat_TextureSwitches = 0;
         public static int Stat_MaterialSwitches = 0;
         public static int Stat_MeshSwitches = 0;
@@ -192,38 +309,49 @@ namespace Common
             {
                 filename = ((IFromFile)this).Filename;
                 filename = meshDir + filename;
-
-                // ★ ФИКС: Проверяем наличие файла ДО вызова Mesh.FromFile.
-                // Это убирает 20-секундные задержки от исключений.
-                if (!File.Exists(filename))
+                if (CityPackage.Root != null && !Path.IsPathRooted(filename) && File.Exists(CityPackage.Data(filename)))
+                    filename = CityPackage.Data(filename);
+                string textureDir = meshDir;
+                if (CityPackage.Root != null && string.IsNullOrEmpty(meshDir) && Path.IsPathRooted(filename))
+                    textureDir = Path.GetDirectoryName(filename) + Path.DirectorySeparatorChar;
+                var models = CityPackage.Root != null && filename.StartsWith(CityPackage.Root, StringComparison.OrdinalIgnoreCase) ? mapModels : sharedModels;
+                string common;
+                if (filename.IndexOf(@"Transport\", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    models.TryGetValue(Path.GetFileName(filename), out common) && common != null && !File.Exists(filename))
                 {
-                    if (!_missingModels.ContainsKey(filename))
-                    {
-                        _missingModels[filename] = 0;
-                       // Logger.Log("MeshObject", "Model file not found: " + filename);
-                    }
+                    filename = common;
+                    textureDir = Path.GetDirectoryName(common) + Path.DirectorySeparatorChar;
+                }
+
+
+                MeshFileStruct cached;
+                if (_meshFileStructs.TryGetValue(filename, out cached))
+                {
+                    _mesh = cached.mesh;
+                    _meshMaterials = (Material[])cached.materials.Clone();
+                    _meshTextures = (Texture[])cached.textures.Clone();
+                    _meshTextureFilenames = (string[])cached.textureFilenames.Clone();
                     return;
                 }
-                bool flag = false;
-				foreach (MeshFileStruct meshFileStruct4 in _meshFileStructs)
-				{
-					if (!(meshFileStruct4.filename != filename))
-					{
-						_mesh = meshFileStruct4.mesh;
-						_meshMaterials = (Material[])meshFileStruct4.materials.Clone();
-						_meshTextures = (Texture[])meshFileStruct4.textures.Clone();
-						_meshTextureFilenames = (string[])meshFileStruct4.textureFilenames.Clone();
-						flag = true;
-					}
-				}
-				if (flag)
-				{
-					return;
-				}
-				try
-				{
-					_mesh = Mesh.FromFile(MyDirect3D.device, filename, MeshFlags.SystemMemory);
-					ExtendedMaterial[] materials = _mesh.GetMaterials();
+                if (!File.Exists(filename)) return;
+                try
+                {
+                    if (new FileInfo(filename).Length == 0)
+                    {
+                        if (!_missingModels.ContainsKey(filename))
+                        {
+                            _missingModels[filename] = 0;
+                            Logger.Log("MeshObject", "Ошибка загрузки файла: пустой файл — " + filename);
+                        }
+                        return;
+                    }
+                    string key;
+                    VehicleMeshCache.Geometry geometry;
+                    bool shared = geometryByContent.Find(filename, out key, out geometry);
+                    if (!shared) geometry = VehicleMeshCache.Load(filename);
+                    if (shared || geometry.Shared) reusedGeometry++;
+                    _mesh = geometry.Mesh;
+                    ExtendedMaterial[] materials = geometry.Materials;
 					_meshMaterials = new Material[materials.Length];
 					_meshTextures = new Texture[materials.Length];
 					_meshTextureFilenames = new string[materials.Length];
@@ -232,19 +360,22 @@ namespace Common
 						_meshMaterials[i] = materials[i].MaterialD3D;
 						if (!string.IsNullOrEmpty(materials[i].TextureFileName))
 						{
-							_meshTextureFilenames[i] = meshDir + materials[i].TextureFileName;
+							_meshTextureFilenames[i] = textureDir + materials[i].TextureFileName;
 							LoadTexture(i, _meshTextureFilenames[i]);
 						}
 					}
-					_mesh.OptimizeInPlace(MeshOptimizeFlags.VertexCache | MeshOptimizeFlags.AttributeSort | MeshOptimizeFlags.Compact);
+                    if (!shared)
+                    {
+                        geometryByContent.Add(key, geometry);
+                    }
 					MeshFileStruct meshFileStruct2 = default(MeshFileStruct);
 					meshFileStruct2.filename = filename;
 					meshFileStruct2.mesh = _mesh;
 					meshFileStruct2.materials = (Material[])_meshMaterials.Clone();
 					meshFileStruct2.textures = (Texture[])_meshTextures.Clone();
 					meshFileStruct2.textureFilenames = (string[])_meshTextureFilenames.Clone();
-					MeshFileStruct meshFileStruct3 = meshFileStruct2;
-					_meshFileStructs.Add(meshFileStruct3);
+					
+					_meshFileStructs[filename] = meshFileStruct2;
 					return;
 				}
 				catch (SlimDXException exception)
@@ -357,7 +488,17 @@ namespace Common
 					break;
 				}
 			}
-            // ★ Сначала проверяем кэш отсутствующих, чтобы не дёргать диск лишний раз
+            string common;
+            var textures = CityPackage.Root != null && filename.StartsWith(CityPackage.Root, StringComparison.OrdinalIgnoreCase) ? mapTextures : sharedTextures;
+            if (filename.IndexOf(@"Transport\", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                textures.TryGetValue(Path.GetFileName(filename), out common) && common != null && !File.Exists(filename))
+                filename = common;
+            Texture cachedTexture;
+            if (_textures.TryGetValue(filename, out cachedTexture))
+            {
+                _meshTextures[index] = cachedTexture;
+                return;
+            }
             if (_missingTextures.ContainsKey(filename))
                 return;
 
@@ -370,19 +511,17 @@ namespace Common
                 return;
             }
 
-            // Кэш уже загруженных в D3D
-            for (int j = 0; j < _textureFileStructs.Count; j++)
-            {
-                if (string.Equals(filename, _textureFileStructs[j].filename))
-                {
-                    _meshTextures[index] = _textureFileStructs[j].texture;
-                    return;
-                }
-            }
 
             // ★ Если битмап пред-декодирован — заливаем из памяти,
             //   иначе читаем с диска как раньше.
+            string key;
             Texture tex;
+            if (textureByContent.Find(filename, out key, out tex))
+            {
+                reusedTextures++;
+                _meshTextures[index] = _textures[filename] = tex;
+                return;
+            }
             System.Drawing.Bitmap bmp;
             if (_decodedBitmaps.TryGetValue(filename, out bmp))
             {
@@ -395,10 +534,9 @@ namespace Common
             }
             else
             {
-                tex = Texture.FromFile(MyDirect3D.device, filename, Usage.None, Pool.Default);
-                tex.GenerateMipSublevels();
+                tex = Texture.FromFile(MyDirect3D.device, filename, -1, -1, -1, Usage.None,
+                    Format.Unknown, Pool.Managed, Filter.Linear, Filter.Box, 0);
             }
-
             // ★ ГЕНЕРАЦИЯ МИП-УРОВНЕЙ ДЛЯ ДАЛЬНИХ ОБЪЕКТОВ
             // Это заставит Direct3D использовать сжатые (уменьшенные) копии текстуры для LOD
             try
@@ -408,12 +546,8 @@ namespace Common
             catch { }
 
             _meshTextures[index] = tex;
-
-            _meshTextures[index] = tex;
-            TextureFileStruct tfs = default(TextureFileStruct);
-            tfs.filename = filename;
-            tfs.texture = tex;
-            _textureFileStructs.Add(tfs);
+            _textures[filename] = tex;
+            textureByContent.Add(key, tex);
         }
 
         public virtual Material AdjustMaterial(Material m)
@@ -445,7 +579,8 @@ namespace Common
             }
             if (_meshMaterials == null) return;
 
-            bool isPreview = PreviewMode;   // ★ снимок на момент постановки в очередь
+            bool isPreview = PreviewMode;
+            bool highlighted = MainForm.in_editor && this is Road road && road.DrawOnTop;
 
             try
             {
@@ -457,12 +592,17 @@ namespace Common
 
                     for (int j = 0; j < _meshMaterials.Length; j++)
                     {
+                        if (EditorSelected)
+                        {
+                            _renderList.Add(new RenderStruct(SelectionMaterial(), null, _mesh, j, matrix, isPreview));
+                            continue;
+                        }
                         Material mat = AdjustMaterial(_meshMaterials[j]);
 
                         if (mat.Diffuse.Alpha < 1f)
-                            _renderListA.Add(new RenderStruct(mat, _meshTextures[j], _mesh, j, matrix, isPreview));
+                            _renderListA.Add(new RenderStruct(mat, _meshTextures[j], _mesh, j, matrix, isPreview, highlighted));
                         else
-                            _renderList.Add(new RenderStruct(mat, _meshTextures[j], _mesh, j, matrix, isPreview));
+                            _renderList.Add(new RenderStruct(mat, _meshTextures[j], _mesh, j, matrix, isPreview, highlighted));
                     }
                 }
             }

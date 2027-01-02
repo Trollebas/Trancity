@@ -61,10 +61,10 @@ namespace Trancity
 
                 if (!MyDirect3D.карта)
                 {
-                    DoublePoint doublePoint = FindCoords(0.0, 0.0);
-                    DoublePoint doublePoint2 = FindCoords(длина, 0.0);
-                    if (new DoublePoint(doublePoint.x - MyDirect3D.Camera_Position.x, doublePoint.y - MyDirect3D.Camera_Position.z).Modulus > 250.0 + длина
-                        && new DoublePoint(doublePoint2.x - MyDirect3D.Camera_Position.x, doublePoint2.y - MyDirect3D.Camera_Position.z).Modulus > 250.0 + длина)
+                    double radius = 250.0 + длина;
+                    double x1 = начало.x - MyDirect3D.Camera_Position.x, z1 = начало.y - MyDirect3D.Camera_Position.z;
+                    double x2 = конец.x - MyDirect3D.Camera_Position.x, z2 = конец.y - MyDirect3D.Camera_Position.z;
+                    if (x1*x1 + z1*z1 > radius*radius && x2*x2 + z2*z2 > radius*radius)
                     {
                         return 0;
                     }
@@ -90,26 +90,17 @@ namespace Trancity
 
         public Matrix GetMatrix(int index)
         {
-            if (last_matrix != MyMatrix.Zero) return last_matrix;
+            if (!MeshObject.PreviewMode && last_matrix != MyMatrix.Zero) return last_matrix;
 
             float num;
 
             if (MainForm.in_editor)
             {
-                // ★ Базовая толщина.
-                num = (MyDirect3D.вид_сверху ? 3.0f : 1.0f);
-
-                // ★ На отдалении бустим, чтобы провод не тонул в траве.
-                //   Порог 10 — как у «рабочего» масштаба в редакторе. При меньших
-                //   умножаем на 10/scale, чтобы ширина на экране оставалась ~10 px.
-                float scale = (float)MyDirect3D.масштаб;
-                if (scale < 10.0f)
-                {
-                    num *= 5.0f / Math.Max(scale, 0.5f);
-                    if (num > 20.0f) num = 20.0f;   // защита от «ленты»
-                }
-
-                if (MyDirect3D.карта) num *= 10f;
+                // В редакторе поддерживаем минимальную видимую ширину без скачка при смене масштаба.
+                float scale = Math.Max((float)MyDirect3D.масштаб, 0.2f);
+                float minimum = MyDirect3D.карта ? 22f : 15f;
+                if (MeshObject.PreviewMode) minimum = 34f;
+                num = Math.Max(MyDirect3D.вид_сверху ? 2f : 1f, minimum / scale);
             }
             else
             {

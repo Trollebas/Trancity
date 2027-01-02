@@ -1,4 +1,4 @@
-using Common;
+﻿using Common;
 using Engine;
 using Engine.Sound;
 using System;
@@ -23,11 +23,14 @@ namespace Trancity
 			public override int направление => Math.Sign(передача);
 			public override bool переключение => false;
 
+			internal bool ДопустимыйРежим(int index) => режимы != null && index >= 0 && index < режимы.Length;
+
 			public int режим
 			{
 				get => fрежим;
 				set
 				{
+					if (!ДопустимыйРежим(value)) return;
 					fрежим = value;
 					string text = текущий_режим;
 					if (text == null) return;
@@ -116,9 +119,9 @@ namespace Trancity
 
 			public override void UpdateSound(Игрок[] игроки, bool игра_активна)
 			{
-				if (SoundBuffers == null) return;
+				// При выключении двигателя остановить все пять зацикленных дорожек.
+				if (!PreUpdateSound(автобус, игра_активна && автобус.включен)) return;
 				for (int i = 0; i < SoundBuffers.Length; i++) if (SoundBuffers[i] == null) return;
-				if (!PreUpdateSound(автобус, игра_активна)) return;
 
 				int num = Math.Max(1, Math.Abs(передача));
 				double num2 = (ход_или_тормоз > 0) ? ((num + 0.5) / 5.0) : 1.0;
@@ -324,7 +327,10 @@ namespace Trancity
 				double num2 = рекомендуемаяСкорость - num;
 				if (num + num2 < 0.0) num2 -= num + num2;
 
-				if (this.переключение && трамвай.скорость > 0.0)
+                // На уже замкнутой стрелке даём вагону тронуться из-под контакта.
+                if (трамвай.скорость > 0 && this.переключение &&
+                    !(трамвай.скорость < 1.0 && рекомендуемаяСкорость > 0 &&
+                      трамвай.передняя_ось.текущий_рельс.ВладелецСтрелки == трамвай))
 				{
 					if (переключение == 0 != Рельс.стрелки_наоборот)
 					{
@@ -333,7 +339,9 @@ namespace Trancity
 					}
 					else if (позиция_контроллера <= 0 && позиция_контроллера > -5) позиция_контроллера = 1;
 				}
-				else if (Math.Abs(num2) < 0.5 && трамвай.скорость_abs > 0.5)
+				 // При разгоне на Х4 отключаем тягу за один шаг до цели. Для выбега и торможения сохраняем допуск 0,5 м/с.
+                else if (трамвай.скорость_abs > 0.5 && Math.Abs(num2) < 0.5 &&
+                         !(позиция_контроллера == 4 && num2 > Math.Max(0.03, ускорение * World.прошлоВремени)))
 					позиция_контроллера = (num2 > 0.1 && трамвай.скорость_abs < 2.8) ? 1 : 0;
 				else if (Math.Abs(трамвай.скорость_abs) < 0.1 && рекомендуемаяСкорость <= 0.0)
 					позиция_контроллера = 0;
@@ -467,57 +475,44 @@ namespace Trancity
 				else SoundBuffers[5].Stop();
 			}
 
-			public override void автоматически_управлять(double рекомендуемаяСкорость, double оставшеесяРасстояние, int переключение)
-			{
-				if (Math.Abs(троллейбус.скорость) < 0.1 && рекомендуемаяСкорость * позиция_реверсора < 0.0)
-					позиция_реверсора = -позиция_реверсора;
-				рекомендуемаяСкорость *= позиция_реверсора;
-				double num = троллейбус.скорость * позиция_реверсора;
-				double num2 = рекомендуемаяСкорость - num;
-				if (num + num2 < 0.0) num2 -= num + num2;
-				if (num < 0.0) num2 = 0.0 - num2;
-				пневматический_тормоз = 0.0;
+            private double notchTime;
+            public override void автоматически_управлять(double рекомендуемаяСкорость, double оставшеесяРасстояние, int переключение)
+            {
+                double dt = World.прошлоВремени;
+                notchTime += dt;
+                if (Math.Abs(троллейбус.скорость) < 0.1 && рекомендуемаяСкорость * позиция_реверсора < 0)
+                    позиция_реверсора = -позиция_реверсора;
+                double speed = троллейбус.скорость_abs;
+                double target = Math.Max(0, рекомендуемаяСкорость * позиция_реверсора);
+                double excess = speed - target;
+                bool stopping = target < 0.05 || троллейбус.stand_brake;
+                bool urgent = stopping && speed > 0.5 && speed * speed > 2.8 * Math.Max(0, оставшеесяРасстояние - 1);
+                int old = позиция_контроллера;
+                int wanted = 0;
+                if (stopping && speed < 0.15)
+                    wanted = 0;
+                else if (stopping || excess > 0.55 || (old < 0 && excess > 0.08))
+                    wanted = stopping || excess > (old == -2 ? 0.55 : 1.15) ? -2 : -1;
+                else if (переключение == 0 && speed > 0)
+                    wanted = 1;
+                else if (переключение != 1 && (excess < (old > 0 ? -0.12 : -0.55) || (speed < 0.4 && target > 0.1)))
+                    wanted = speed < 2.3 ? 1 : speed < 5 ? 2 : speed < 10 ? 3 : 4;
 
-				if (переключение >= 0 && num > 0.0)
-				{
-					switch (переключение)
-					{
-					case 1: if (позиция_контроллера > 0) позиция_контроллера = 0; break;
-					case 0: if (позиция_контроллера <= 0) позиция_контроллера = 1; break;
-					}
-				}
-                else if (Math.Abs(num2) < 0.3 && num > 0.5) позиция_контроллера = (num < 2.8) ? 1 : 0;
-                else if (Math.Abs(num) < 0.1 && рекомендуемаяСкорость <= 0.0) позиция_контроллера = 0;
-                else if (num2 > 0.0)
-                {
-                    // ★ Мёртвая зона убрана. Если AI хочет быстрее — разгоняемся
-                    //   по любой из позиций X1/X2/X3/X4.
-                    if (num < 2.3) позиция_контроллера = 1;
-                    else if (num < 5.0) позиция_контроллера = 2;
-                    else if (num < 10.0) позиция_контроллера = 3;
-                    else позиция_контроллера = 4;
-                }
-                else
-                {
-                    if (!(num2 < 0.0)) return;
-
-                    // ★ Контроллер в 0 даёт 0 ускорения — это не значит, что тормозить не надо.
-                    double у = ускорение;
-                    if (Math.Abs(у) < 1e-6) у = -0.7;
-                    позиция_контроллера = -1;
-
-                    if (!(оставшеесяРасстояние / (num + рекомендуемаяСкорость) < num2 / у)) return;
-                    позиция_контроллера = -2;
-
-                    if (оставшеесяРасстояние / (num + рекомендуемаяСкорость) < num2 / у)
-                    {
-                        пневматический_тормоз = (num2 - 2.0) * ((num + рекомендуемаяСкорость) / 2.0)
-                            / Math.Max(оставшеесяРасстояние - 5.0, 0.6) / -1.8;
-                        if (пневматический_тормоз < 0.0) пневматический_тормоз = 0.0;
-                        if (пневматический_тормоз > 1.0) пневматический_тормоз = 1.0;
-                    }
-                }
+                // Сначала снять тягу, затем собирать тормозную схему и наоборот.
+                int next = old;
+                if (stopping && speed < 0.15) next = 0;
+                else if (old > 0 && wanted <= 0) next = 0;
+                else if (wanted != old && (urgent || notchTime >= (old == 0 ? 0.35 : 0.45)))
+                    next += Math.Sign(wanted - old);
+                if (next != old) notchTime = 0;
+                позиция_контроллера = next;
+                double pressure = next < 0 ? Math.Min(1, Math.Max(0, (excess - 0.6) * 0.45)) : 0;
+                if (urgent) pressure = 1;
+                double step = dt * (urgent ? 4 : 1.2);
+                пневматический_тормоз += Math.Max(-step, Math.Min(step, pressure - пневматический_тормоз));
+                if (next > 0) пневматический_тормоз = 0;
             }
+
 		}
 
 		protected ISound3D[] SoundBuffers;

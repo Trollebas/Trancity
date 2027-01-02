@@ -45,9 +45,9 @@ namespace Trancity
 
         public static double SpeedForCurveLong(double radius, double lengthFactor)
         {
-            if (radius <= 0.1) return 11.0;
+            if (radius <= 0.1) return AIHelpers.MaxSpeed;
             double aLat = 1.8 / Math.Max(1.0, lengthFactor);
-            return Math.Min(Math.Sqrt(aLat * radius), 11.0);
+            return Math.Min(Math.Sqrt(aLat * radius), AIHelpers.MaxSpeed);
         }
 
         private static Road СледующийСегмент(Road a, Road[] pathes, ref int guard)

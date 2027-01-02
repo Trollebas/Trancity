@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Windows.Forms;
@@ -25,6 +25,7 @@ namespace Trancity
             _railsCache = null;
             _hiddenRoadsReady = false;
             _roadGrid.Clear();
+            _nearbyCells.Clear();
         }
 
         public double time;
@@ -104,17 +105,48 @@ namespace Trancity
 
         // ★ Пространственный индекс для транспорта
         public Dictionary<long, List<Transport>> _transportGrid = new Dictionary<long, List<Transport>>();
-
+        private readonly Stack<List<Transport>> freeCells = new Stack<List<Transport>>();
+        // Возвращает кандидатов из целых ячеек сетки. Дистанцию до кузова и пересечение
+        // траекторий проверяет вызывающий код. До построения сетки просматриваем весь парк.
+        internal void CollectTraffic(DoublePoint center, List<Transport> result)
+        {
+            result.Clear();
+            if (_transportGrid == null || _transportGrid.Count == 0)
+            {
+                foreach (Transport vehicle in транспорты) result.Add(vehicle);
+                return;
+            }
+            const double range = 110;
+            long x0 = (long)Math.Floor((center.x - range) / GRID_CELL_SIZE);
+            long y0 = (long)Math.Floor((center.y - range) / GRID_CELL_SIZE);
+            int nx = (int)Math.Floor((center.x + range) / GRID_CELL_SIZE) - (int)x0;
+            int ny = (int)Math.Floor((center.y + range) / GRID_CELL_SIZE) - (int)y0;
+            for (int i = 0; i <= nx; i++)
+                for (int j = 0; j <= ny; j++)
+                    if (_transportGrid.TryGetValue(((x0 + i) << 32) | (uint)(y0 + j), out var cell))
+                        result.AddRange(cell);
+        }
+        // При каждом шаге физики меняется состав ячеек. Списки используем повторно,
+        // поэтому ссылки на них нельзя сохранять между шагами.
         private void BuildTransportGrid()
         {
+            foreach (var old in _transportGrid.Values)
+            {
+                old.Clear();
+                freeCells.Push(old);
+            }
             _transportGrid.Clear();
             foreach (Transport t in транспорты)
             {
                 if (t == null || t.position == null) continue;
 
                 long key = GetGridKey(t.position.x, t.position.y);
-                if (!_transportGrid.ContainsKey(key)) _transportGrid[key] = new List<Transport>();
-                _transportGrid[key].Add(t);
+                if (!_transportGrid.TryGetValue(key, out var cell))
+                {
+                    cell = freeCells.Count > 0 ? freeCells.Pop() : new List<Transport>();
+                    _transportGrid.Add(key, cell);
+                }
+                cell.Add(t);
             }
         }
 
@@ -126,30 +158,28 @@ namespace Trancity
             return (cx << 32) | (uint)cy;
         }
 
+        private readonly Dictionary<long, List<Road>> _nearbyCells = new Dictionary<long, List<Road>>();
         private void BuildRoadGrid()
         {
             _roadGrid.Clear();
+            _nearbyCells.Clear();
             foreach (Road r in ВсеДороги)
             {
                 if (r == null) continue;
 
-                // Добавляем дорогу во все ячейки, которых она касается
-                long k0 = GetGridKey(r.концы[0].x, r.концы[0].y);
-                long k1 = GetGridKey(r.концы[1].x, r.концы[1].y);
-
-                if (!_roadGrid.ContainsKey(k0)) _roadGrid[k0] = new List<Road>();
-                if (!_roadGrid.ContainsKey(k1)) _roadGrid[k1] = new List<Road>();
-
-                if (!_roadGrid[k0].Contains(r)) _roadGrid[k0].Add(r);
-                if (!_roadGrid[k1].Contains(r)) _roadGrid[k1].Add(r);
+                // Длинный сплайн может проходить через несколько промежуточных ячеек.
+                int samples = Math.Max(1, Math.Min(4096, (int)Math.Ceiling(r.Длина / (GRID_CELL_SIZE * 0.5))));
+                for (int i = 0; i <= samples; i++)
+                {
+                    var p = i == 0 ? r.концы[0] : i == samples ? r.концы[1] :
+                        r.НайтиКоординаты(r.Длина * i / samples, 0);
+                    long key = GetGridKey(p.x, p.y);
+                    if (!_roadGrid.TryGetValue(key, out var cell)) _roadGrid[key] = cell = new List<Road>();
+                    if (!cell.Contains(r)) cell.Add(r);
+                }
             }
         }
-        public void ОбновитьВсеСвязиДорог()
-		{
-			Road[] всеДороги = ВсеДороги;
-			for (int i = 0; i < всеДороги.Length; i++)
-				всеДороги[i].ОбновитьСледующиеДороги(всеДороги);
-		}
+        public void ОбновитьВсеСвязиДорог() => MapGrid.Connect(ВсеДороги);
 
         private int _phaseTotal = 1;
         private int _phaseCurrent = 0;
@@ -183,6 +213,11 @@ namespace Trancity
 
 
         public void Create_Meshes()
+        {
+            Create_Meshes(null);
+        }
+
+        internal void Create_Meshes(MethodInvoker onGroundReady)
         {
             // ═══════════════════════════════════════════════════════════════════
             //  ФАЗА 1: ЗАГРУЗКА МОДЕЛЕЙ (СБРОС ПОЛОСКИ В 0 И ТОЧНЫЙ РАСЧЕТ)
@@ -224,12 +259,15 @@ namespace Trancity
             }
 
             // 4. Подвижной состав (Игрок, AI и т.д.)
+            var phaseTimer = System.Diagnostics.Stopwatch.StartNew();
             for (int l = 0; l < транспорты.Count; l++)
             {
                 try { ((Transport)транспорты[l]).CreateMesh(this); } catch (Exception ex) { Logger.Log("Create_Meshes", "Transport " + l + ": " + ex.Message); }
                 StepPhase(50);
             }
 
+            Logger.Log("Startup", "Transport meshes ms = " + phaseTimer.ElapsedMilliseconds);
+            Logger.Log("Startup", Common.MeshObject.ReuseStats);
             // 5. Сигналы и светофоры
             for (int m = 0; m < сигнальныеСистемы.Length; m++)
             {
@@ -238,7 +276,7 @@ namespace Trancity
             }
             for (int m = 0; m < светофорныеСистемы.Length; m++)
             {
-                try { светофорныеСистемы[m].CreateMesh(); } catch (Exception ex) { Logger.Log("Create_Meshes", "Svetofor: " + ex.Message); }
+                try { светофорныеСистемы[m]?.CreateMesh(); } catch (Exception ex) { Logger.Log("Create_Meshes", "Svetofor: " + ex.Message); }
                 StepPhase(5);
             }
 
@@ -247,6 +285,8 @@ namespace Trancity
             // ═══════════════════════════════════════════════════════════════════
             StartPhase(Localization.current_.load_shaders, 50);
             земля.CreateMesh();
+            // До следующего StepPhase, который отдаёт управление таймеру отрисовки.
+            if (onGroundReady != null) onGroundReady();
             StepPhase(25);
 
             if (SkyBox.draw && !MainForm.in_editor)
@@ -259,47 +299,21 @@ namespace Trancity
             //  ФАЗА 3: ОБЪЕКТЫ (СБРОС ПОЛОСКИ В 0)
             // ═══════════════════════════════════════════════════════════════════
             StartPhase(Localization.current_.load_objects, объекты.Count);
+            phaseTimer.Reset();
+            phaseTimer.Start();
 
-            var allTex = new List<string>();
-            var seenTex = new Dictionary<string, byte>();
-
-            for (int oi = 0; oi < объекты.Count; oi++)
-            {
-                var obj = объекты[oi];
-                if (obj == null) continue;
-                ObjectModel m = obj.model;
-                if (m != null)
-                {
-                    string dir = m.dir;
-                    CollectModelPath(allTex, seenTex, dir, m.filename);
-                    if (m.хвостFilename != null) for (int i = 0; i < m.хвостFilename.Length; i++) CollectModelPath(allTex, seenTex, dir, m.хвостFilename[i]);
-                    if (m.сочленениеFilename != null) for (int i = 0; i < m.сочленениеFilename.Length; i++) CollectModelPath(allTex, seenTex, dir, m.сочленениеFilename[i]);
-                    if (m.дополнения != null) for (int i = 0; i < m.дополнения.Length; i++) CollectModelPath(allTex, seenTex, dir, m.дополнения[i].filename);
-                    CollectModelPath(allTex, seenTex, dir, m.axisfilename);
-                    CollectModelPath(allTex, seenTex, dir, m.telegafilename);
-                    CollectModelPath(allTex, seenTex, m.штангиDir, m.штангиFilename);
-                    if (m.руль != null) CollectModelPath(allTex, seenTex, string.IsNullOrEmpty(m.руль.dir) ? dir : m.руль.dir, m.руль.filename);
-                    if (m.пантограф != null && m.пантограф.parts != null) for (int i = 0; i < m.пантограф.parts.Length; i++) CollectModelPath(allTex, seenTex, string.IsNullOrEmpty(m.пантограф.dir) ? dir : m.пантограф.dir, m.пантограф.parts[i].filename);
-                    if (m.табличка != null) CollectModelPath(allTex, seenTex, dir, m.табличка.filename);
-                    if (m.тележки != null) for (int i = 0; i < m.тележки.Length; i++) CollectModelPath(allTex, seenTex, dir, m.тележки[i].filename);
-                }
-                CollectModelPath(allTex, seenTex, null, obj.filename);
-            }
-
-            if (allTex.Count > 0)
-            {
-                MeshObject.PreloadTextures(allTex, delegate (int done, int total) { });
-            }
-
+            // Файлы моделей .x не являются изображениями. Текстуры читает CreateMesh.
             for (int n = 0; n < объекты.Count; n++)
             {
                 try { объекты[n].CreateMesh(); } catch (Exception ex) { Logger.Log("Create_Meshes", "Object " + n + ": " + ex.Message); }
                 StepPhase(1);
             }
 
+            Logger.Log("Startup", "Object meshes ms = " + phaseTimer.ElapsedMilliseconds);
             // ═══════════════════════════════════════════════════════════════════
             //  ФАЗА 4: ОСТАНОВКИ (СБРОС ПОЛОСКИ В 0)
             // ═══════════════════════════════════════════════════════════════════
+            _pendingSigns.Clear();
             StartPhase(Localization.current_.load_stops, остановки.Count);
 
             for (int num8 = 0; num8 < остановки.Count; num8++)
@@ -307,7 +321,10 @@ namespace Trancity
                 try
                 {
                     остановки[num8].CreateMesh();
-                    остановки[num8].ОбновитьКартинку();
+                    if (MainForm.in_editor || Stop.неЗагружаемКартинки)
+                        остановки[num8].ОбновитьКартинку();
+                    else if (!остановки[num8].serviceStop)
+                        _pendingSigns[остановки[num8]] = true;
                     if (!MainForm.in_editor) остановки[num8].ComputeMatrix();
                 }
                 catch (Exception ex) { Logger.Log("Create_Meshes", "Stop " + num8 + ": " + ex.Message); }
@@ -319,23 +336,26 @@ namespace Trancity
             Application.DoEvents();
         }
 
-        public void CreateSound()
+        public void CreateSound(bool showProgress = true)
         {
             // ★ Запускаем фазу "Загрузка звуков"
-            StartPhase(Localization.current_.load_sounds, транспорты.Count);
+            if (showProgress) StartPhase(Localization.current_.load_sounds, транспорты.Count);
 
             for (int i = 0; i < транспорты.Count; i++)
             {
                 try { ((Transport)транспорты[i]).CreateSoundBuffers(); }
                 catch (Exception ex) { Logger.Log("CreateSound", "Transport " + i + ": " + ex.Message); }
 
-                StepPhase(1); // ★
+                if (showProgress) StepPhase(1);
             }
 
+            if (!showProgress) return;
             MyGUI.load_status = MyGUI.load_max;
             MyGUI.Splash();
             Application.DoEvents();
         }
+
+        private readonly Dictionary<Stop, bool> _pendingSigns = new Dictionary<Stop, bool>();
 
         public void RenderMeshes()
         {
@@ -410,16 +430,33 @@ namespace Trancity
                 t.Render();
             }
             foreach (var s in сигнальныеСистемы) s.Render();
-            foreach (var s in светофорныеСистемы) s.Render();
+            foreach (var s in светофорныеСистемы) s?.Render();
+            // Рисуем текст только на видимых табличках, ближайшую первой.
+            Stop nearestSign = null;
+            double nearestSq = 350.0 * 350.0;
             foreach (Stop s in остановки)
             {
+                if (s.model == null) continue;
                 if (s.bounding_sphere != null && !MyDirect3D.SphereInFrustum(s.bounding_sphere))
                     continue;
+                if (_pendingSigns.Count != 0 && _pendingSigns.ContainsKey(s) && s.road != null)
+                {
+                    DoublePoint delta = s.road.НайтиКоординаты(s.distance, 0) - camPos;
+                    double sq = delta.x * delta.x + delta.y * delta.y;
+                    if (sq < nearestSq) { nearestSq = sq; nearestSign = s; }
+                }
                 s.CheckCondition();
                 s.Render();
             }
+            if (nearestSign != null)
+            {
+                _pendingSigns.Remove(nearestSign);
+                try { nearestSign.ОбновитьКартинку(); }
+                catch (Exception ex) { Logger.Log("Stop.Sign", ex.Message); }
+            }
             foreach (Объект o in объекты)
             {
+                if (o.model == null) continue;
                 if (o.bounding_sphere != null && !MyDirect3D.SphereInFrustum(o.bounding_sphere))
                     continue;
                 o.CheckCondition();
@@ -430,26 +467,8 @@ namespace Trancity
         public void RenderMeshes2() { skybox.Render(); земля.Render(); }
 
         /// <summary>
-        /// Собирает путь к файлу модели/текстуры: если путь относительный —
-        /// склеивает с baseDir; дубликаты отсекаются через seen.
-        /// .NET 2.0-совместимо (без Action/Func/HashSet).
+        /// Дороги, скрытые совпадающими участками с большим приоритетом.
         /// </summary>
-        private static void CollectModelPath(List<string> list, Dictionary<string, byte> seen,
-                                             string baseDir, string file)
-        {
-            if (string.IsNullOrEmpty(file)) return;
-
-            string path = file;
-            if (!System.IO.Path.IsPathRooted(path) && !string.IsNullOrEmpty(baseDir))
-                path = System.IO.Path.Combine(baseDir, file);
-
-            if (!seen.ContainsKey(path))
-            {
-                seen[path] = 0;
-                list.Add(path);
-            }
-        }
-
         private Dictionary<Road, bool> _hiddenRoads = new Dictionary<Road, bool>();
         private bool _hiddenRoadsReady = false;
         private Трамвай tDepot;
@@ -467,24 +486,37 @@ namespace Trancity
         {
             _hiddenRoads.Clear();
             var all = ВсеДороги;
+            // Проверяем только близкие начала дорог. Сохраняем исходный порядок
+            // сравнения для одинаковых приоритетов и цепочек частичных совпадений.
+            var cells = new Dictionary<System.Drawing.Point, List<int>>();
             for (int i = 0; i < all.Length; i++)
             {
                 if (all[i] == null) continue;
-                if (_hiddenRoads.ContainsKey(all[i])) continue;
-
-                for (int j = i + 1; j < all.Length; j++)
-                {
-                    if (all[j] == null) continue;
-                    if (_hiddenRoads.ContainsKey(all[j])) continue;
-                    if (!RoadsAreCoincident(all[i], all[j])) continue;
-
-                    if (all[i].приоритет >= all[j].приоритет)
-                        _hiddenRoads[all[j]] = true;
-                    else
+                DoublePoint p = all[i].концы[0];
+                var key = new System.Drawing.Point((int)Math.Floor(p.x), (int)Math.Floor(p.y));
+                List<int> bucket;
+                if (!cells.TryGetValue(key, out bucket)) cells[key] = bucket = new List<int>();
+                bucket.Add(i);
+            }
+            var candidates = new List<int>();
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] == null || _hiddenRoads.ContainsKey(all[i])) continue;
+                DoublePoint p = all[i].концы[0];
+                candidates.Clear();
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dy = -1; dy <= 1; dy++)
                     {
-                        _hiddenRoads[all[i]] = true;
-                        break;
+                        List<int> bucket;
+                        if (cells.TryGetValue(new System.Drawing.Point((int)Math.Floor(p.x) + dx, (int)Math.Floor(p.y) + dy), out bucket))
+                            foreach (int j in bucket) if (j > i) candidates.Add(j);
                     }
+                candidates.Sort();
+                foreach (int j in candidates)
+                {
+                    if (_hiddenRoads.ContainsKey(all[j]) || !RoadsAreCoincident(all[i], all[j])) continue;
+                    if (all[i].приоритет >= all[j].приоритет) _hiddenRoads[all[j]] = true;
+                    else { _hiddenRoads[all[i]] = true; break; }
                 }
             }
             _hiddenRoadsReady = true;
@@ -515,8 +547,10 @@ namespace Trancity
             }
         }
 
+
         public void RenderMeshesA()
         {
+
             if (!_hiddenRoadsReady) ComputeHiddenRoads();
 
             Road[] всеДороги = ВсеДороги;
@@ -531,8 +565,8 @@ namespace Trancity
             for (int i = 0; i < всеДороги.Length; i++)
             {
                 Road r = всеДороги[i];
-                if (r == null) continue;
-                if (_hiddenRoads.ContainsKey(r)) continue;
+                if (r == null || r.model == null) continue;
+                if (!r.DrawOnTop && _hiddenRoads.ContainsKey(r)) continue;
 
                 if (r.bounding_sphere != null)
                 {
@@ -553,8 +587,10 @@ namespace Trancity
             }
         }
 
+
         public void UpdateSound(Игрок[] игроки, bool игра_активна)
 		{
+			if (игроки == null || игроки.Length == 0 || игроки[0] == null || MyXAudio2.Device == null) return;
 			MyXAudio2.Device.UpdateListner(ref игроки[0].cameraPosition, ref игроки[0].cameraRotation);
 			foreach (Transport item in транспорты) item.UpdateSound(игроки, игра_активна);
 		}
@@ -677,8 +713,6 @@ namespace Trancity
 		{
 			if (игра == null) игра = new Game();
 
-            Trip рейс = null;
-            bool from_park = false;
             MyGUI.load_status = 0;
 			MyGUI.status_string = Localization.current_.load_models;
 			MyGUI.Splash();
@@ -719,10 +753,13 @@ namespace Trancity
 
                 Transport transport = null;
 				MainForm.НастройкиЗапускаИгрока настройкиЗапускаИгрока = настройки.игроки[k];
+                Trip рейс = null;
+                bool from_park = false;
 				игра.игроки[k] = new Игрок();
 				игра.игроки[k].cameraPositionChange = Double3DPoint.Zero;
 				игра.игроки[k].cameraRotationChange = DoublePoint.Zero;
-				игра.игроки[k].inputGuid = настройкиЗапускаИгрока.inputGuid;
+				игра.игроки[k].bindingIndex = настройкиЗапускаИгрока.bindingIndex;
+                игра.игроки[k].inputGuid = настройкиЗапускаИгрока.inputGuid;
 				игра.игроки[k].поворачиватьКамеру = настройки.поворачиватьКамеру;
                 // ─────────────────────────────────────────────────────────
                 //  Спавн без транспорта: у остановки или по координатам.
@@ -834,9 +871,9 @@ namespace Trancity
                 }
                 else
                 {
-                    foreach (МодельТранспорта item in Модели.Трамваи) if (transportName == item.name) { num2 = 0; модельТранспорта = item; }
-                    foreach (МодельТранспорта item2 in Модели.Троллейбусы) if (transportName == item2.name) { num2 = 1; модельТранспорта = item2; }
-                    foreach (МодельТранспорта item3 in Модели.Автобусы) if (transportName == item3.name) { num2 = 2; модельТранспорта = item3; }
+                    foreach (МодельТранспорта item in Модели.Трамваи) if (item.MatchesSelection(transportName)) { num2 = 0; модельТранспорта = item; }
+                    foreach (МодельТранспорта item2 in Модели.Троллейбусы) if (item2.MatchesSelection(transportName)) { num2 = 1; модельТранспорта = item2; }
+                    foreach (МодельТранспорта item3 in Модели.Автобусы) if (item3.MatchesSelection(transportName)) { num2 = 2; модельТранспорта = item3; }
                 }
                 if (модельТранспорта == null || num2 == -1)
 				{
@@ -947,7 +984,7 @@ namespace Trancity
                     bool времяГодное = ВремяГодное(рейс.время_отправления)
                                     && ВремяГодное(рейс.время_прибытия);
 
-                    bool ещё_не_пора = времяГодное && (time < рейс.время_отправления);
+                    bool ещё_не_пора = времяГодное && time < рейс.время_отправления && !МежрейсовыйОтстой(order, рейс);
                     bool мусорное = !времяГодное;
 
                     if (ещё_не_пора || мусорное)
@@ -965,18 +1002,11 @@ namespace Trancity
                         }
                     }
                 }
-                if (!from_park && рейс != null && time < рейс.время_отправления
-    && парк != null && парк.пути_стоянки.Length > 0)
-                {
-                    from_park = true;
-                    дорога = парк.выезд != null ? парк.выезд : парк.пути_стоянки[0];
-                    расстояние_по_дороге = Cheats._random.NextDouble() * 20.0;
-                }
-                else if (route.trips.Count > 0)
-                {
-                    рейс = route.trips[0].Clone(time);   // time — текущее мир.time
-                }
-
+                // Положение и остановки должны принадлежать одному и тому же рейсу наряда.
+                // Копия первого рейса нужна только при свободном выборе маршрута без расписания.
+                bool scheduled = рейс != null;
+                if (!scheduled && route.trips.Count > 0)
+                    рейс = route.trips[0].Clone(time);
                 игра.игроки[k].cameraPosition = new Double3DPoint(0.0, 2.0, 0.0);
 				игра.игроки[k].cameraRotation = new DoublePoint(0.0, -0.1);
                 // ================== ПРОВЕРКИ СПАВНА ==================
@@ -1014,8 +1044,9 @@ namespace Trancity
                     }
                 }
 
-                // 2) Троллейбус должен стоять под КС.
-                if (num2 == 1)
+                // При свободном спавне ищем КС по всей карте. При наличии наряда
+                // поиск свободной точки под проводом ниже ограничен назначенной дорогой.
+                if (num2 == 1 && !scheduled)
                 {
                     bool hasWire = false;
                     for (int attempt = 0; attempt < 30; attempt++)
@@ -1095,7 +1126,8 @@ namespace Trancity
                 transport.наряд = order;
                 transport.рейс = рейс;
 
-                if (!from_park && дорога != null)
+                if (!from_park && дорога != null &&
+                    !(МежрейсовыйОтстой(order, рейс) && РазместитьНаКонечной(transport, дорога)))
                 {
                     double halfLen = Math.Max(transport.length0, transport.length1);
                     if (halfLen < 3.0) halfLen = 6.0;
@@ -1112,7 +1144,7 @@ namespace Trancity
                     }
                 }
 
-                transport.ИнициализироватьПорядокОстановок();
+                transport.ИнициализироватьПорядокОстановок(time);
 
                 if (transport is Троллейбус)
 				{
@@ -1155,10 +1187,8 @@ namespace Trancity
 				Trip рейс2 = null;
 				bool from_park2 = false;
                 Найти_положение_наряда(всеНаряды[n], ref рейс2, ref дорога2, ref расстояние_по_дороге2, ref from_park2);
-                // ★ Всё, что до времени отправления, ставим в парк.
-                //   Раньше тут был pendingSpawns + спавн «где попало» — в итоге
-                //   парк пустовал, а ПС стоял в поле и не двигался.
-                if (рейс2 != null && time < рейс2.время_отправления)
+                bool отстой = МежрейсовыйОтстой(всеНаряды[n], рейс2);
+                if (!отстой && рейс2 != null && time < рейс2.время_отправления)
                 {
                     from_park2 = true;
 
@@ -1253,7 +1283,7 @@ namespace Trancity
                     }
                 }
                 // Для троллейбуса — проверка КС на выбранной точке (тоже среди suitableRoads).
-                if (типТранспорта == 1)
+                if (типТранспорта == 1 && !отстой)
                 {
                     bool hasWire = false;
                     for (int attempt = 0; attempt < 30; attempt++)
@@ -1448,7 +1478,7 @@ namespace Trancity
 
                 // ★ Разведение при спавне: ПС не должен появиться внутри другого.
                 //   Делаем ДО настройки штанг/токоприёмника и ДО расчёта stopIndex.
-                if (!from_park2 && дорога2 != null)
+                if (!from_park2 && дорога2 != null && !(отстой && РазместитьНаКонечной(transport2, дорога2)))
                 {
                     double halfLen = Math.Max(transport2.length0, transport2.length1);
                     if (halfLen < 3.0) halfLen = 6.0;
@@ -1468,7 +1498,7 @@ namespace Trancity
                     }
                 }
 
-                transport2.ИнициализироватьПорядокОстановок();
+                transport2.ИнициализироватьПорядокОстановок(time);
 
                 if (transport2 is Троллейбус)
 				{
@@ -1490,7 +1520,7 @@ namespace Trancity
 				транспорты.Add(transport2);
                     bool должно_быть_в_парке =
         назначенВПарк
-        || (рейс2 != null
+                || (!отстой && рейс2 != null
             && ВремяГодное(рейс2.время_отправления)
             && time < рейс2.время_отправления
             && transport2.парк != null
@@ -1605,6 +1635,22 @@ namespace Trancity
                     if (lateralStart < -maxSafeShift) lateralStart = -maxSafeShift;
                     if (lateralStart > maxSafeShift) lateralStart = maxSafeShift;
 
+                    // На сквозном парковом пути оставляем центральный проезд под КС.
+                    bool throughLane = false;
+                    if (!isTram && !way.кривая && maxSafeShift >= stepLateral * ((lateralLanes + 1) / 2))
+                    {
+                        foreach (Order order in всеНаряды)
+                        {
+                            if (order.парк != парки[depotIdx]) continue;
+                            foreach (Trip trip in order.маршрут.trips)
+                            {
+                                int i = Array.IndexOf(trip.pathes, way);
+                                if (i >= 0 && i + 1 < trip.pathes.Length) { throughLane = true; break; }
+                            }
+                            if (throughLane) break;
+                        }
+                    }
+
                     for (int n = 0; n < toPlace && idx < sorted.Count; n++, idx++)
                     {
                         Transport tDepot = sorted[idx];
@@ -1613,6 +1659,8 @@ namespace Trancity
                         int row = n / lateralLanes;
 
                         double shift = lateralStart + col * stepLateral;
+                        if (throughLane)
+                            shift = (col - lateralLanes / 2 + (col >= lateralLanes / 2 ? 1 : 0)) * stepLateral;
                         if (shift < -maxSafeShift) shift = -maxSafeShift;
                         if (shift > maxSafeShift) shift = maxSafeShift;
 
@@ -1651,6 +1699,14 @@ namespace Trancity
                         {
                             foreach (Троллейбус.Штанга sh in trol.штанги)
                             {
+                                if (trol.управление.автоматическое)
+                                {
+                                    sh.поднимается = false;
+                                    sh.Провод = null;
+                                    sh.угол = sh.уголMin;
+                                    sh.направление = sh.базовоеНаправление;
+                                    continue;
+                                }
                                 sh.НайтиПровод(контактныеПровода);
                                 if (sh.Провод != null)
                                 {
@@ -1664,6 +1720,12 @@ namespace Trancity
                         {
                             var tok = tram.токоприёмник;
                             tram.Обновить(this, new Игрок[0]);
+                            if (tram.управление.автоматическое)
+                            {
+                                tok.поднимается = false;
+                                tok.высота = tok.высота_min;
+                                continue;
+                            }
                             tok.НайтиПровод(контактныеПровода2);
                             if (tok.Провод != null)
                             {
@@ -1736,7 +1798,7 @@ namespace Trancity
                 {
                     t.наряд = ps.order;
                     t.рейс = ps.trip;
-                    t.ИнициализироватьПорядокОстановок();
+                    t.ИнициализироватьПорядокОстановок(time);
 
                     if (t is Троллейбус)
                     {
@@ -1761,6 +1823,20 @@ namespace Trancity
             }
         }
 
+        // XmlElement["lineN"] каждый раз обходит соседние узлы с начала.
+        private static XmlElement[] IndexWireLines(XmlElement parent)
+        {
+            var lines = new XmlElement[parent.ChildNodes.Count];
+            foreach (XmlNode node in parent.ChildNodes)
+            {
+                int i;
+                if (node is XmlElement e && e.Name.StartsWith("line", StringComparison.Ordinal)
+                    && int.TryParse(e.Name.Substring(4), out i) && i >= 0 && i < lines.Length && lines[i] == null)
+                    lines[i] = e;
+            }
+            return lines;
+        }
+
         private System.Diagnostics.Stopwatch _loadSw = new System.Diagnostics.Stopwatch();
         private long _lastMarkMs = 0;
         private void Mark(string step)
@@ -1768,9 +1844,14 @@ namespace Trancity
             long now = Environment.TickCount;
             Logger.Log("LoadCity.Timing",
                 step + " — " + (now - _lastMarkMs) + " ms (total " + _loadSw.ElapsedMilliseconds + ")");
+            if (!MainForm.in_editor && now - _lastMarkMs >= 50 && MyDirect3D.device != null)
+            {
+                MyGUI.Splash();
+                Application.DoEvents();
+            }
             _lastMarkMs = now;
         }
-        public void ЗагрузитьГород(string filename)
+        public void ЗагрузитьГород(string filename, XmlDocument document = null)
 		{
             _loadSw.Reset();
             _loadSw.Start();
@@ -1778,8 +1859,8 @@ namespace Trancity
             if (string.IsNullOrEmpty(filename)) return;
 
 			Logger.Log("LoadCity", "Loading " + filename);
-			XmlElement root = Xml.TryOpenDocument(filename)["City"];
-            if (System.IO.File.Exists(filename))
+			XmlElement root = (document ?? Xml.TryOpenDocument(filename))?["City"];
+            if (System.IO.File.Exists(filename) && CityPackage.OriginalCity(filename) == filename)
             {
                 try { System.IO.File.Copy(filename, filename + ".loadbak", overwrite: true); }
                 catch { }
@@ -1885,55 +1966,7 @@ namespace Trancity
 			{
                 Road[] все = ВсеДороги;
 
-                // ★ Ключ — округлённая координата конца.
-                //   .NET 2.0: без Func<>/HashSet<>, используем Dictionary<string, List<Road>>.
-                var byEnd = new Dictionary<string, List<Road>>();
-
-                for (int k = 0; k < все.Length; k++)
-                {
-                    Road r = все[k];
-                    if (r == null) continue;
-
-                    string k0 = ((int)Math.Round(r.концы[0].x * 100.0)).ToString() + "," +
-                                ((int)Math.Round(r.концы[0].y * 100.0)).ToString();
-                    string k1 = ((int)Math.Round(r.концы[1].x * 100.0)).ToString() + "," +
-                                ((int)Math.Round(r.концы[1].y * 100.0)).ToString();
-
-                    List<Road> list0;
-                    if (!byEnd.TryGetValue(k0, out list0)) { list0 = new List<Road>(); byEnd[k0] = list0; }
-                    list0.Add(r);
-
-                    List<Road> list1;
-                    if (!byEnd.TryGetValue(k1, out list1)) { list1 = new List<Road>(); byEnd[k1] = list1; }
-                    list1.Add(r);
-                }
-
-                // Для каждой дороги — только её «соседи по концам».
-                for (int k = 0; k < все.Length; k++)
-                {
-                    Road r = все[k];
-                    if (r == null) continue;
-
-                    string k0 = ((int)Math.Round(r.концы[0].x * 100.0)).ToString() + "," +
-                                ((int)Math.Round(r.концы[0].y * 100.0)).ToString();
-                    string k1 = ((int)Math.Round(r.концы[1].x * 100.0)).ToString() + "," +
-                                ((int)Math.Round(r.концы[1].y * 100.0)).ToString();
-
-                    // .NET 2.0: HashSet<> отсутствует, поэтому дедупликация — вручную
-                    // через Dictionary<Road, byte>.
-                    var seen = new Dictionary<Road, byte>();
-                    List<Road> l0, l1;
-                    if (byEnd.TryGetValue(k0, out l0))
-                        foreach (Road x in l0) if (x != r) seen[x] = 0;
-                    if (byEnd.TryGetValue(k1, out l1))
-                        foreach (Road x in l1) if (x != r) seen[x] = 0;
-
-                    Road[] arr = new Road[seen.Count];
-                    int idx = 0;
-                    foreach (Road x in seen.Keys) arr[idx++] = x;
-
-                    r.ОбновитьСледующиеДороги(arr);
-                }
+                MapGrid.Connect(все);
 
                 int badRoads = 0;
                 for (int k = 0; k < все.Length; k++)
@@ -1978,8 +2011,6 @@ namespace Trancity
                 Logger.Log("LoadCity.BadRoad", "total bad roads: " + badRoads);
 
                 for (int k = 0; k < все.Length; k++) все[k].CreateBoundingSphere();
-                for (int k = 0; k < все.Length; k++)
-                    if (все[k] is Рельс rr) rr.ОтладочныйИндекс = k;
             }
 			catch (Exception ex) { Logger.Log("LoadCity", "Connections fail: " + ex); }
             Mark("connections done");
@@ -1991,10 +2022,11 @@ namespace Trancity
 				XmlElement wires = root["Trolleybus_lines"];
 				if (wires != null)
 				{
-					контактныеПровода = new Контактный_провод[wires.ChildNodes.Count];
-					for (int l = 0; l < wires.ChildNodes.Count; l++)
+                    var lines = IndexWireLines(wires);
+					контактныеПровода = new Контактный_провод[lines.Length];
+					for (int l = 0; l < lines.Length; l++)
 					{
-						XmlElement e = wires["line" + l];
+						XmlElement e = lines[l];
 						if (e == null) { контактныеПровода[l] = new Контактный_провод(0, 0, 1, 0, true); continue; }
 						контактныеПровода[l] = new Контактный_провод(
 							Xml.GetDouble(e["x0"]), Xml.GetDouble(e["y0"]),
@@ -2060,10 +2092,11 @@ namespace Trancity
 				XmlElement tramWires = root["Tramway_lines"];
 				if (tramWires != null)
 				{
-					контактныеПровода2 = new Трамвайный_контактный_провод[tramWires.ChildNodes.Count];
-					for (int m = 0; m < tramWires.ChildNodes.Count; m++)
+                    var lines = IndexWireLines(tramWires);
+					контактныеПровода2 = new Трамвайный_контактный_провод[lines.Length];
+					for (int m = 0; m < lines.Length; m++)
 					{
-						XmlElement e = tramWires["line" + m];
+						XmlElement e = lines[m];
 						if (e == null) { контактныеПровода2[m] = new Трамвайный_контактный_провод(0, 0, 1, 0); continue; }
 						контактныеПровода2[m] = new Трамвайный_контактный_провод(
 							Xml.GetDouble(e["x0"]), Xml.GetDouble(e["y0"]),
@@ -2900,6 +2933,7 @@ namespace Trancity
                     парки = _simpleCache.парки;
                     остановки = _simpleCache.остановки;
                     маршруты = _simpleCache.маршруты;
+                    SimpleTrolleyWiresCount = _simpleCache.TrolleyWiresCount;
                     this.filename = filename;
                     InvalidateRoadsCache();
                     Logger.Log("LoadCitySimple", "From cache (" + (fi.Length / 1024) + " KB)");
@@ -2922,9 +2956,10 @@ namespace Trancity
 
             using (var outer = System.Xml.XmlReader.Create(filename, settings))
             {
-                while (outer.Read())
+                outer.Read();
+                while (!outer.EOF)
                 {
-                    if (outer.NodeType != System.Xml.XmlNodeType.Element) continue;
+                    if (outer.NodeType != System.Xml.XmlNodeType.Element) { outer.Read(); continue; }
 
                     switch (outer.Name)
                     {
@@ -2936,9 +2971,10 @@ namespace Trancity
                         case "Routes": routesDoc = LoadSubtree(outer); break;
                         case "City": break;   // спускаемся внутрь
                         default:
-                            if (!outer.IsEmptyElement) outer.Skip();
-                            break;
+                            outer.Skip();
+                            continue;
                     }
+                    outer.Read();
                 }
             }
 
@@ -2996,10 +3032,7 @@ namespace Trancity
             if (_roadGrid.Count == 0 && ВсеДороги.Length > 0)
                 BuildRoadGrid();
 
-            List<Положение> list = new List<Положение>();
-            List<double> list2 = new List<double>();
-            DoublePoint point = default(DoublePoint);
-            DoublePoint point2 = default(DoublePoint);
+
 
 
             // ★ Берем только те дороги, которые находятся в ячейке курсора и соседних
@@ -3030,17 +3063,23 @@ namespace Trancity
             else
                 roadsToSearch = нужные_дороги;
 
+            return NearestSpline(pos, roadsToSearch, nearbyRoads.Count == 0 ? null : нужные_дороги);
+        }
+
+        internal static Положение NearestSpline(DoublePoint pos, IEnumerable<Road> roadsToSearch,
+            Road[] filter = null, double editorTolerance = -1)
+        {
+            var list = new List<Положение>();
+            var list2 = new List<double>();
+            DoublePoint point = default(DoublePoint);
+            DoublePoint point2 = default(DoublePoint);
             foreach (Road road in roadsToSearch)
             {
-                if (road == null) continue;
-
-                // Проверяем, подходит ли дорога под фильтр (если передали массив рельсов, а сетка вернула дорогу)
-                bool isValidType = false;
-                foreach (var tr in нужные_дороги) if (tr == road) { isValidType = true; break; }
-                if (!isValidType) continue;
+                if (road == null || (filter != null && Array.IndexOf(filter, road) < 0)) continue;
 
                 if (road.кривая)
                 {
+                    if (!road.УглыДугиКорректны) continue;
                     pos.CopyTo(ref point); point.Subtract(ref road.структура.центр0);
                     road.концы[0].CopyTo(ref point2); point2.Subtract(ref road.структура.центр0);
                     double num = ((double)Math.Sign(road.структура.угол0) * (point.Angle - point2.Angle) + Math.PI * 4.0) % (Math.PI * 2.0);
@@ -3054,18 +3093,39 @@ namespace Trancity
                 {
                     pos.CopyTo(ref point); point.Subtract(ref road.концы[0]); point.Angle -= road.направления[0];
                     road.концы[1].CopyTo(ref point2); point2.Subtract(ref road.концы[0]); point2.Angle -= road.направления[0];
-                    if (point.x >= 0.0 && point.x < point2.x) { point.y -= point2.y * point.x / point2.x; point.x *= road.Длина / point2.x; list.Add(new Положение(road, point.x, point.y)); list2.Add(Math.Abs(point.y)); }
+                    if (point2.x > 0 && point.x >= 0 && (point.x < point2.x ||
+                        (editorTolerance >= 0 && point.x <= point2.x + 1e-6)))
+                    {
+                        point.y -= point2.y * point.x / point2.x;
+                        point.x *= road.Длина / point2.x;
+                        list.Add(new Положение(road, point.x, point.y));
+                        list2.Add(Math.Abs(point.y));
+                    }
                 }
             }
 
-            double num2 = 4.0;
+            double best = double.PositiveInfinity;
             Положение result = default(Положение);
-            for (int j = 0; j < list.Count; j++) if (list2[j] < num2) { num2 = list2[j]; result = list[j]; }
+            for (int j = 0; j < list.Count; j++)
+            {
+                double offset = list2[j];
+                if (offset >= best) continue;
+                if (editorTolerance >= 0)
+                {
+                    var candidate = list[j];
+                    double halfWidth = Math.Abs(candidate.Дорога.НайтиШирину(candidate.расстояние)) * 0.5;
+                    if (!(offset <= Math.Max(editorTolerance, halfWidth) + 1e-6)) continue;
+                }
+                else if (offset >= 4) continue;
+                best = offset;
+                result = list[j];
+            }
             return result;
         }
 
         public Положение[] Найти_все_положения(params Double3DPoint[] pos)
         {
+            if (pos.Length == 0) return new Положение[0];
             for (int i = 0; i < pos.Length; i++)
                 if (double.IsNaN(pos[i].x) || double.IsNaN(pos[i].y) || double.IsNaN(pos[i].z) ||
                     double.IsInfinity(pos[i].x) || double.IsInfinity(pos[i].y) || double.IsInfinity(pos[i].z))
@@ -3078,9 +3138,13 @@ namespace Trancity
             _tempPosList.Clear();
 
             double num = 0.0;
-            for (int i = 0; i < pos.Length; i++)
-                for (int j = i + 1; j < pos.Length; j++)
-                { pos[i].CopyTo(ref point); point.Subtract(ref pos[j]); num = Math.Max(num, point.Modulus); }
+            // Обе проверки ниже измеряют расстояния от первой точки.
+            for (int j = 1; j < pos.Length; j++)
+            {
+                pos[0].CopyTo(ref point);
+                point.Subtract(ref pos[j]);
+                num = Math.Max(num, point.Modulus);
+            }
 
             // ★ 2. Используем пространственную сетку, чтобы не перебирать ВСЕ дороги
             if (_roadGrid.Count == 0 && ВсеДороги.Length > 0)
@@ -3090,20 +3154,18 @@ namespace Trancity
             long cx = centerKey >> 32;
             long cy = (int)(centerKey & 0xFFFFFFFF);
 
-            List<Road> nearbyRoads = new List<Road>();
-            for (long dx = -1; dx <= 1; dx++)
+            if (!_nearbyCells.TryGetValue(centerKey, out List<Road> nearbyRoads))
             {
-                for (long dy = -1; dy <= 1; dy++)
-                {
-                    long k = (cx + dx << 32) | (uint)(cy + dy);
-                    if (_roadGrid.TryGetValue(k, out List<Road> cellRoads))
+                nearbyRoads = new List<Road>();
+                for (long dx = -1; dx <= 1; dx++)
+                    for (long dy = -1; dy <= 1; dy++)
                     {
-                        foreach (var cr in cellRoads)
-                        {
-                            if (!nearbyRoads.Contains(cr)) nearbyRoads.Add(cr);
-                        }
+                        long k = ((cx + dx) << 32) | (uint)(cy + dy);
+                        if (_roadGrid.TryGetValue(k, out List<Road> cellRoads))
+                            foreach (var cr in cellRoads)
+                                if (!nearbyRoads.Contains(cr)) nearbyRoads.Add(cr);
                     }
-                }
+                if (nearbyRoads.Count != 0) _nearbyCells[centerKey] = nearbyRoads;
             }
 
             IEnumerable<Road> roadsToSearch;
@@ -3156,7 +3218,7 @@ namespace Trancity
 
 		public Положение Найти_положение(Double3DPoint pos, Road дорога)
 		{
-			if (дорога == null) return default(Положение);
+			if (дорога == null || (дорога.кривая && !дорога.УглыДугиКорректны)) return default(Положение);
 			if (double.IsNaN(pos.x) || double.IsNaN(pos.y) || double.IsNaN(pos.z) ||
 			    double.IsInfinity(pos.x) || double.IsInfinity(pos.y) || double.IsInfinity(pos.z))
 				return default(Положение);
@@ -3210,6 +3272,55 @@ namespace Trancity
 
 		public Положение Найти_положение(DoublePoint pos, Road дорога) => Найти_положение(new Double3DPoint(pos.x, 0.0, pos.y), дорога);
 
+        private bool МежрейсовыйОтстой(Order order, Trip next)
+        {
+            if (next == null || order?.рейсы == null || time >= next.время_отправления ||
+                next.pathes == null || next.дорога_отправления == null) return false;
+            int index = Array.IndexOf(order.рейсы, next);
+            if (index <= 0) return false;
+            Trip previous = order.рейсы[index - 1];
+            return previous != null && !previous.inPark && previous.pathes != null &&
+                ВремяГодное(previous.время_прибытия) && time >= previous.время_прибытия &&
+                previous.дорога_прибытия == next.дорога_отправления &&
+                next.дорога_отправления != order.парк?.выезд;
+        }
+
+        private bool РазместитьНаКонечной(Transport vehicle, Road road)
+        {
+            if (road == null || road is Рельс || road.кривая) return false;
+            double front = Math.Max(3, vehicle.length0);
+            double rear = Math.Max(3, Math.Abs(vehicle.length1));
+            double half = Math.Max(1, vehicle.width);
+            double limit = Math.Min(road.НайтиШирину(0), road.НайтиШирину(road.Длина)) / 2 - half - 0.35;
+            if (limit < 0) return false;
+            for (double d = road.Длина - front - 1; d >= rear; d -= 1)
+            {
+                for (double shift = -Math.Min(7, limit); shift <= 0; shift += 0.5)
+                {
+                    bool free = true;
+                    foreach (Transport other in транспорты)
+                    {
+                        if (other.текущее_положение.Дорога != road) continue;
+                        // SetPosition задаёт центр кузова, текущее_положение относится к передней оси.
+                        var p = Найти_положение(other.Координаты3D, road);
+                        if (p.Дорога != road || Math.Abs(p.отклонение - shift) >= half + other.width + 0.8) continue;
+                        if (d + front + 4 > p.расстояние - Math.Abs(other.length1) &&
+                            d - rear - 4 < p.расстояние + other.length0) { free = false; break; }
+                    }
+                    if (!free) continue;
+                    if (vehicle.маршрут.typeOfTransport == 1)
+                    {
+                        var probe = new Double3DPoint();
+                        probe.XZPoint = road.НайтиКоординаты(d, shift);
+                        if (!ЕстьПроводНадТочкой(probe, 2.3)) continue;
+                    }
+                    vehicle.SetPosition(road, d, shift, Double3DPoint.Zero, DoublePoint.Zero, this);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public void Найти_положение_наряда(Order наряд, ref Trip рейс, ref Road дорога,
                                     ref double расстояние_по_дороге, ref bool from_park)
         {
@@ -3229,6 +3340,13 @@ namespace Trancity
 
                     if (time < t.время_отправления)
                     {
+                        if (МежрейсовыйОтстой(наряд, t))
+                        {
+                            from_park = false;
+                            дорога = t.дорога_отправления;
+                            расстояние_по_дороге = Math.Max(0, дорога.Длина - 7);
+                            break;
+                        }
                         bool это_парк = (наряд.парк != null && наряд.парк.выезд != null)
                             && (t.дорога_отправления == наряд.парк.выезд
                                 || (t.дорога_отправления != null &&
@@ -3281,40 +3399,48 @@ namespace Trancity
         public void Обновить(Игрок[] игроки)
         {
             Обновить_время();
+            double elapsed = прошлоВремени;
+            // При ускорении за один кадр может пройти несколько шагов по 50 мс или меньше.
+            // Делим весь интервал поровну и возвращаем его в finally для остальных систем кадра.
+            int steps = SimulationSteps(elapsed);
+            try
+            {
+                прошлоВремени = elapsed / steps;
+                for (int step = 0; step < steps; step++) AdvanceTraffic(игроки);
+            }
+            finally { прошлоВремени = elapsed; }
+        }
+
+        internal static int SimulationSteps(double elapsed)
+        {
+            return Math.Max(1, (int)Math.Ceiling(elapsed / 0.05));
+        }
+
+        // Порядок одного шага: размещение машин, занятые участки, сигналы, решения всех
+        // водителей, затем движение. Если двигать каждую машину сразу после её решения,
+        // следующий бот будет видеть часть соседей уже в новых координатах.
+        private void AdvanceTraffic(Игрок[] игроки)
+        {
             time += прошлоВремени;
             if (time >= 97200.0) time -= 86400.0;
 
-            ОбработатьPendingSpawns();
-
-            // ★ ОПТИМИЗАЦИЯ СВЕТОФОРОВ: обновляем раз в 3 кадра и только рядом с игроком
-            if (Environment.TickCount % 3 == 0) // ~20 раз в секунду вместо 60
+            BuildTransportGrid();
+            if (pendingSpawns.Count > 0)
             {
-                DoublePoint p0 = (игроки != null && игроки.Length > 0) ? игроки[0].cameraPosition.XZPoint : new DoublePoint(0, 0);
-
-                Светофорная_система[] array = светофорныеСистемы;
-                for (int i = 0; i < array.Length; i++)
-                {
-                    var sys = array[i];
-                    if (sys == null) continue;
-
-                    // Проверяем дистанцию до первого светофора в системе
-                    bool near = false;
-                    if (sys.светофоры != null && sys.светофоры.Count > 0 && sys.светофоры[0].положение.Дорога != null)
-                    {
-                        DoublePoint sp = sys.светофоры[0].положение.Дорога.НайтиКоординаты(sys.светофоры[0].положение.расстояние, 0);
-                        double dx = sp.x - p0.x;
-                        double dy = sp.y - p0.y;
-                        if (dx * dx + dy * dy < 300.0 * 300.0) near = true;
-                    }
-                    else
-                    {
-                        // Если координат нет — обновляем на всякий случай
-                        near = true;
-                    }
-
-                    if (near) sys.Обновить(this);
-                }
+                // После успешного выезда в списке транспорта появятся новые машины.
+                // Вторая сборка сетки нужна до первого расчёта дистанций до них.
+                ОбработатьPendingSpawns();
+                BuildTransportGrid();
             }
+            // Все боты видят одну картину движения до начала шага физики.
+            foreach (Transport vehicle in транспорты)
+            {
+                vehicle.ПроверитьИндексРейса();
+                vehicle.RefreshOccupancy(this);
+            }
+
+            // Фазы нужны ботам по всей карте независимо от камеры и частоты кадров.
+            foreach (var system in светофорныеСистемы) system?.Обновить(this);
 
             // ★ ОБНОВЛЕНИЕ ИИ (уже перенесено сюда ранее)
             foreach (Transport t in транспорты)
@@ -3328,8 +3454,7 @@ namespace Trancity
 
             foreach (Transport item in транспорты) item.Обновить(this, игроки);
 
-            // Перестраиваем сетку транспорта
-            BuildTransportGrid();
+
         }
 
         public void Обновить_время_old()
@@ -3401,24 +3526,12 @@ namespace Trancity
         {
             if (reader.IsEmptyElement) return 0;
             int count = 0;
-            using (var sub = reader.ReadSubtree())
+            int depth = reader.Depth;
+            reader.Read();
+            while (!reader.EOF && reader.Depth > depth)
             {
-                sub.Read();            // на родителе, level=0
-                int level = 0;
-                while (sub.Read())
-                {
-                    if (sub.NodeType == System.Xml.XmlNodeType.Element)
-                    {
-                        level++;
-                        if (level == 1) count++;
-                        if (sub.IsEmptyElement) level--;
-                    }
-                    else if (sub.NodeType == System.Xml.XmlNodeType.EndElement)
-                    {
-                        level--;
-                        if (level < 0) break;
-                    }
-                }
+                if (reader.NodeType == System.Xml.XmlNodeType.Element) count++;
+                reader.Skip();
             }
             return count;
         }
@@ -3617,25 +3730,25 @@ namespace Trancity
             }
         }
 
-        public void Сохранить_город(string filename)
+        public bool Сохранить_город(string filename, bool replacingArchive = false)
 		{
             // --- Защита от перезаписи пустым миром ---
             bool fileExists = System.IO.File.Exists(filename);
             int roadsCount = listДороги.Count;
 
-            if (fileExists && roadsCount == 0)
+            if ((fileExists || replacingArchive) && roadsCount == 0)
             {
                 DialogResult r = MessageBox.Show(
-                    "В мире 0 дорог, а файл уже существует.\n" +
-                    "Это может означать, что карта не загрузилась корректно.\n" +
-                    "Перезаписать файл пустым миром?",
-                    "Transcity — сохранение",
+                    Localization.Ui("Empty1", "В мире 0 дорог, а файл уже существует.\n", "The map has no roads and the file already exists.\n") +
+                    Localization.Ui("Empty2", "Это может означать, что карта не загрузилась корректно.\n", "The map may not have loaded correctly.\n") +
+                    Localization.Ui("Empty3", "Перезаписать файл пустым миром?", "Overwrite the file with an empty map?"),
+                    Localization.Ui("Saving", "Transcity — сохранение", "Trancity — saving"),
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning);
                 if (r != DialogResult.Yes)
                 {
                     Logger.Log("SaveCity", "Save aborted: empty world, user declined");
-                    return;
+                    return false;
                 }
             }
 
@@ -3882,6 +3995,7 @@ namespace Trancity
 			stopwatch.Stop();
 			Logger.Log("SaveCity", "City saved to file " + filename);
 			Logger.Log("SaveCity", "Elapsed time : " + stopwatch.Elapsed.ToString());
+            return true;
 		}
 
 		public double GetHeight(DoublePoint pos) => земля.GetHeight(pos);

@@ -7,6 +7,7 @@ namespace Common
 	public class Ini : IDisposable
 	{
 		private string filename;
+        public bool WriteFailed { get; private set; }
 
 		public Ini(string _filename, StreamWorkMode _mode)
 		{
@@ -59,7 +60,7 @@ namespace Common
 
 		public void Write(string section, string key, string value)
 		{
-			WritePrivateProfileStringA(section, key, value, filename);
+			if (!WritePrivateProfileStringA(section, key, value, filename)) WriteFailed = true;
 		}
 
 		[DllImport("kernel32.dll")]

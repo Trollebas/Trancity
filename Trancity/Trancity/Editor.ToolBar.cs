@@ -137,20 +137,13 @@ namespace Trancity
                         RegisterPendingAction(new AddWiresAction(
                             строящиеся_провода.провода[0], строящиеся_провода.провода[1]));
                     }
-                    _wireSnapActive = false;
 
-                    строящиеся_провода.концы[0] = _lastWireStart;
-                    строящиеся_провода.направление = _lastWireDir;
-                    строящиеся_провода.направления[0] = _lastWireDir;
-                    строящиеся_провода.направления[1] = _lastWireDir;
-                    строящиеся_провода.высота[0] = _lastWireHeight;
-                    строящиеся_провода.высота[1] = _lastWireHeight;
-
-                    DoublePoint offset = new DoublePoint(20.0, 0.0);
-                    DoublePoint dirVec = new DoublePoint(_lastWireDir);
-                    dirVec.Multyply(ref offset);
-                    строящиеся_провода.концы[1] = _lastWireStart + dirVec;
-
+                    var next = строящиеся_провода;
+                    next.StartPreview(_lastWireEnd == 0, (ModifierKeys & Keys.Alt) != 0);
+                    next.концы[1 - _lastWireEnd] = _lastWireStart;
+                    next.направление = next.направления[0] = next.направления[1] = _lastWireDir;
+                    next.высота[0] = next.высота[1] = _lastWireHeight;
+                    next.концы[_lastWireEnd] = _lastWireStart + new DoublePoint(_lastWireDir) * (_lastWireEnd == 1 ? 20.0 : -20.0);
                     строящиеся_провода.Обновить();
                 }
                 return;
@@ -182,7 +175,7 @@ namespace Trancity
                     //   не оставляла «залипшие» превью и неактивные поля.
                     // ★ КЛЮЧЕВОЙ ФИКС: гасим подкнопки рельсов и КС, иначе их Pushed
                     //   оставшиеся true в конце обработчика снова создадут превью.
-                    if (modeBtn != Rail_Button)
+
                     {
                         Rail_Edit_Button.Pushed = true;
                         Rail_Build_Direct_Button.Pushed = false;
@@ -213,7 +206,6 @@ namespace Trancity
                     if (строящиеся_провода != null)
                     {
                         try { ClearPendingAction(); } catch { _pendingAction = null; }
-                        _wireSnapActive = false;
                         строящиеся_провода = null;
                     }
                     if (строящаяся_остановка != null)
@@ -325,8 +317,7 @@ namespace Trancity
                 }
                 if (строящиеся_провода != null)
                 {
-                    try { ClearPendingAction(); } catch { _pendingAction = null; }
-                    _wireSnapActive = false;
+                    if (_pendingAction != null) ClearPendingAction();
                     строящиеся_провода = null;
                 }
                 if (строящаяся_остановка != null) { if (_pendingAction != null) try { ClearPendingAction(); } catch { _pendingAction = null; } строящаяся_остановка = null; }
@@ -338,6 +329,9 @@ namespace Trancity
 
                 Edit_Button.Pushed = true;
             }
+
+            if (e.Button == Rail_Build_Direct_Button || e.Button == Rail_Build_Curve_Button)
+                lastSplineWasCurve = e.Button == Rail_Build_Curve_Button;
 
             // --- Подкнопки рельс и дорог ---
             if (e.Button == Rail_Edit_Button)
@@ -472,6 +466,7 @@ namespace Trancity
                 }
                 if (строящиеся_провода == null || e.Button == Troll_lines_Flag_Button)
                 {
+                    lastWireWasTram = Troll_lines_Flag_Button.Pushed;
                     if (строящиеся_провода != null) ClearPendingAction();
                     if (!Troll_lines_Flag_Button.Pushed)
                     {
@@ -486,7 +481,7 @@ namespace Trancity
                 }
 
             }
-            else if (строящиеся_провода != null) { ClearPendingAction(); _wireSnapActive = false; строящиеся_провода = null; }
+            else if (строящиеся_провода != null) { ClearPendingAction(); строящиеся_провода = null; }
 
             // --- Подкнопки парков ---
             if (e.Button == Park_Edit_Button) { Park_Edit_Button.Pushed = true; Park_In_Button.Pushed = false; Park_Out_Button.Pushed = false; Park_Rails_Button.Pushed = false; }

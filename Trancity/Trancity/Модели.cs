@@ -19,7 +19,28 @@ namespace Trancity
             Троллейбусы = new List<МодельТранспорта>();
             Трамваи = new List<МодельТранспорта>();
 
-            string transportDir = Application.StartupPath + "\\Data\\Transport\\";
+            Reload();
+        }
+
+        private static string loadedRoot;
+        private static bool loadedEditorOnly;
+
+        internal static void Reload()
+        {
+            // При первом обращении каталог уже прочитал статический конструктор.
+            string root = CityPackage.Root ?? Application.StartupPath;
+            if (loadedRoot == root && loadedEditorOnly == CityPackage.EditorOnly) return;
+            loadedRoot = root;
+            loadedEditorOnly = CityPackage.EditorOnly;
+            Автобусы.Clear();
+            Троллейбусы.Clear();
+            Трамваи.Clear();
+            if (CityPackage.Root != null) ReadModels(CityPackage.Data("Transport"), true);
+            if (!CityPackage.EditorOnly) ReadModels(Path.Combine(Application.StartupPath, @"Data\Transport"), false);
+        }
+
+        private static void ReadModels(string transportDir, bool packaged)
+        {
             if (!Directory.Exists(transportDir))
             {
                 Logger.Log("ModelLoader", "Directory not found: " + transportDir);
@@ -54,7 +75,7 @@ namespace Trancity
                 // конструктор, из-за чего падал даже WinForms-дизайнер.
                 try
                 {
-                    ParseModel(text, modelXmlPath);
+                    ParseModel(text, modelXmlPath, packaged);
                 }
                 catch (Exception ex)
                 {
@@ -63,9 +84,9 @@ namespace Trancity
             }
         }
 
-        private static void ParseModel(string directory, string modelXmlPath)
+        private static void ParseModel(string directory, string modelXmlPath, bool packaged)
         {
-            XmlDocument xmlDocument = new XmlDocument();
+            XmlDocument xmlDocument = new XmlDocument { XmlResolver = null };
             xmlDocument.Load(modelXmlPath);
 
             XmlElement xmlElement = xmlDocument["Trancity"];
@@ -75,6 +96,7 @@ namespace Trancity
             if (xmlElement2 == null) return;
 
             МодельТранспорта модельТранспорта = new МодельТранспорта();
+            модельТранспорта.FromPackage = packaged;
 
             foreach (XmlNode xmlNode in xmlElement2.ChildNodes)
             {
@@ -187,6 +209,27 @@ namespace Trancity
 
             транспорт.занятыеПоложения = LoadDoublePoints(element3["occupied_locations"]);
             транспорт.занятыеПоложенияХвостов = LoadArrayOfDoublePoints(element3["tails_occupied_locations"]);
+            // У части сочленённых моделей контур заканчивается у передней оси,
+            // хотя за ней ещё расположена передняя дверь и бампер.
+            if (транспорт.занятыеПоложенияХвостов.Length > 0 && транспорт.занятыеПоложения.Length > 0)
+            {
+                double front = 0, halfWidth = 0, doorFront = 0;
+                foreach (var point in транспорт.занятыеПоложения)
+                {
+                    front = Math.Max(front, point.x);
+                    halfWidth = Math.Max(halfWidth, Math.Abs(point.y));
+                }
+                foreach (var door in транспорт.двери)
+                    if (door.часть == 0) doorFront = Math.Max(doorFront, Math.Max(door.p1.x, door.p2.x));
+                if (doorFront > front)
+                {
+                    double bumper = doorFront + 0.5;
+                    var contour = new List<DoublePoint>(транспорт.занятыеПоложения);
+                    contour.Add(new DoublePoint(bumper, halfWidth));
+                    contour.Add(new DoublePoint(bumper, -halfWidth));
+                    транспорт.занятыеПоложения = contour.ToArray();
+                }
+            }
             транспорт.системаУправления = SafeText(element3["control_system"]);
         }
 

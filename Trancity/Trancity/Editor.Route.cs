@@ -1,4 +1,5 @@
 using Common;
+using Engine;
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
@@ -66,22 +67,10 @@ namespace Trancity
             return wantRail ? (road is Рельс) : !(road is Рельс);
         }
 
-        private string GetTransportNameForMessages(int tt)
+        private static string TripTypeError(int type)
         {
-            switch (tt)
-            {
-                case 0: return Localization.current_.stop_trams ?? "трамвая";
-                case 1: return Localization.current_.stop_trol ?? "троллейбуса";
-                case 2: return Localization.current_.stop_auto ?? "автобуса";
-            }
-            return "транспорта";
-        }
-
-        private string GetSplineCaseForMessages(Road r)
-        {
-            if (r == null) return "дороге";
-            // "на рельсах" / "на дороге" — винительный/предложный падеж.
-            return (r is Рельс) ? "рельсах" : "дороге";
+            return type == 0 ? Localization.Ui("TramTrackRequired", "Для трамвайного рейса выберите рельсы или смените вид транспорта.", "Select a rail spline for a tram trip or change the vehicle type.")
+                : Localization.Ui("RoadRequired", "Для автобусного или троллейбусного рейса выберите дорогу или смените вид транспорта.", "Select a road spline for a bus or trolleybus trip or change the vehicle type.");
         }
 
         /// <summary>
@@ -118,13 +107,11 @@ namespace Trancity
             // Перемещаем камеру в начало трассы.
             if (trip.pathes != null && trip.pathes.Length > 0 && trip.pathes[0] != null)
             {
-                игрок.cameraPosition.XZPoint =
-                    trip.pathes[0].НайтиКоординаты(0.0, 0.0);
+                CenterOn(trip.pathes[0].НайтиКоординаты(0.0, 0.0));
             }
             else if (trip.дорога_прибытия != null)
             {
-                игрок.cameraPosition.XZPoint =
-                    trip.дорога_прибытия.НайтиКоординаты(0.0, 0.0);
+                CenterOn(trip.дорога_прибытия.НайтиКоординаты(0.0, 0.0));
             }
 
             time_color = 2.0;
@@ -138,7 +125,8 @@ namespace Trancity
 
             Route route = мир.маршруты[rIdx];
             string номер = (route.orders.Length + 1).ToString();
-            Order order = new Order(new Парк(""), route, номер, "");
+            var park = _naradParkIndices.Count > 0 ? мир.парки[_naradParkIndices[0]] : new Парк("");
+            Order order = new Order(park, route, номер, "");
             DoRegisterAction(new AddRouteOrderAction(route, order));
             modified = true;
         }
@@ -187,8 +175,11 @@ namespace Trancity
             if (idx >= 0 && idx < _naradParkIndices.Count)
             {
                 int real = _naradParkIndices[idx];
-                if (real >= 0 && real < мир.парки.Length)
+                if (real >= 0 && real < мир.парки.Length && Narad_Box.SelectedIndex >= 0 && выбранный_наряд.парк != мир.парки[real])
+                {
                     выбранный_наряд.парк = мир.парки[real];
+                    modified = true;
+                }
             }
         }
 
@@ -216,6 +207,7 @@ namespace Trancity
                 Narad_Runs_Box.SelectedIndex = newIdx;
 
             Narad_Runs_Box_SelectedIndexChanged(null, new EventArgs());
+            Narad_Runs_Run_Box_SelectedIndexChanged(sender, e);
         }
 
         private void Narad_Runs_Box_SelectedIndexChanged(object sender, EventArgs e)
@@ -240,7 +232,7 @@ namespace Trancity
                 // Это переживает Clone()/save-load, когда ссылки на pathes не совпадают.
                 for (int i = 0; i < выбранный_маршрут.trips.Count; i++)
                 {
-                    Narad_Runs_Run_Box.Items.Add("Рейс " + (i + 1));
+                    Narad_Runs_Run_Box.Items.Add(Localization.Ui("TripPrefix", "Рейс ", "Trip ") + (i + 1));
                     if (selectedIndex2 < 0 && naradTrip != null
                         && !naradTrip.inPark
                         && выбранный_маршрут.trips[i].pathes == naradTrip.pathes)
@@ -248,7 +240,7 @@ namespace Trancity
                 }
                 for (int j = 0; j < выбранный_маршрут.parkTrips.Count; j++)
                 {
-                    Narad_Runs_Run_Box.Items.Add("Парковый рейс " + (j + 1));
+                    Narad_Runs_Run_Box.Items.Add(Localization.Ui("DepotTripPrefix", "Парковый рейс ", "Depot trip ") + (j + 1));
                     if (selectedIndex2 < 0 && naradTrip != null
                         && naradTrip.inPark
                         && выбранный_маршрут.parkTrips[j].pathes == naradTrip.pathes)
@@ -282,7 +274,7 @@ namespace Trancity
             if (flag)
             {
                 Narad_Runs_Time1_Box.Time_Seconds = (int)выбранный_наряд.рейсы[selectedIndex].время_отправления;
-                Narad_Runs_Time1_Box_TimeChanged(sender, e);
+                Narad_Runs_Time2_Box.Time_Seconds = (int)выбранный_наряд.рейсы[selectedIndex].время_прибытия;
             }
             else
             {
@@ -290,7 +282,7 @@ namespace Trancity
                 Narad_Runs_Time2_Box.Time_Seconds = 0;
             }
             Narad_Runs_Time2_label.Enabled = flag;
-            Narad_Runs_Run_Box_SelectedIndexChanged(sender, e);
+
         }
 
         private void Narad_Runs_Remove_Button_Click(object sender, EventArgs e)
@@ -347,7 +339,8 @@ namespace Trancity
 		{
 			int selectedIndex = Narad_Runs_Box.SelectedIndex;
 			if (selectedIndex < 0) return;
-			выбранный_наряд.рейсы[selectedIndex].время_отправления = Narad_Runs_Time1_Box.Time_Seconds;
+			modified = true;
+            выбранный_наряд.рейсы[selectedIndex].время_отправления = Narad_Runs_Time1_Box.Time_Seconds;
 			if (выбранный_наряд.рейсы[selectedIndex].время_отправления < 10800.0)
 				выбранный_наряд.рейсы[selectedIndex].время_отправления += 86400.0;
 			double num = 0.0;
@@ -362,6 +355,48 @@ namespace Trancity
 			выбранный_наряд.рейсы[selectedIndex].время_прибытия = выбранный_наряд.рейсы[selectedIndex].время_отправления + num;
 			Narad_Runs_Time2_Box.Time_Seconds = (int)выбранный_наряд.рейсы[selectedIndex].время_прибытия;
 		}
+
+        private Положение FindTripSpline(DoublePoint cursor, Trip trip, int transport)
+        {
+            Road last = trip.дорога_прибытия;
+            if (last == null)
+                return World.NearestSpline(cursor, transport == 0 ? мир.Рельсы : мир.Дороги, editorTolerance: 4);
+
+            // Повторный щелчок по последнему участку снимает его.
+            var candidates = new List<Road> { last };
+            if (last.следующиеДороги != null)
+                foreach (Road road in last.следующиеДороги)
+                    if (road != null && IsRoadCompatibleWithTransport(road, transport))
+                        candidates.Add(road);
+            return World.NearestSpline(cursor, candidates, editorTolerance: 4);
+        }
+
+        private void ChangeTripPath(Trip trip, Road[] replacement)
+        {
+            Route route = выбранный_маршрут;
+            int parkIndex = Math.Min(trip.inParkIndex, replacement.Length);
+            DoRegisterAction(new ModelChange(delegate {
+                var old = trip.pathes;
+                int oldIndex = trip.inParkIndex;
+                trip.pathes = replacement;
+                trip.inParkIndex = parkIndex;
+                foreach (var order in route.orders)
+                    foreach (var run in order.рейсы)
+                        if (run.pathes == old)
+                        {
+                            run.pathes = replacement;
+                            run.inParkIndex = parkIndex;
+                        }
+                replacement = old;
+                parkIndex = oldIndex;
+                if (Route_Box.SelectedIndex >= 0 && Route_Runs_Box.SelectedIndex >= 0 && выбранный_рейс == trip)
+                {
+                    Route_Runs_ToParkIndex_UpDown.Maximum = trip.pathes.Length;
+                    Route_Runs_ToParkIndex_UpDown.Value = trip.inParkIndex;
+                }
+                ОбновитьРаскрашенныеСплайны();
+            }));
+        }
 
         private void Route_Add_Button_Click(object sender, EventArgs e)
         {
@@ -502,7 +537,7 @@ namespace Trancity
             Trip trip = выбранный_рейс;
             if (trip == null)
             {
-                MessageBox.Show(this, "Рейс не выбран.", "Transedit",
+                MessageBox.Show(this, Localization.Ui("NoTrip", "Рейс не выбран.", "No trip selected."), "Transedit",
                     MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                 return;
             }
@@ -513,7 +548,7 @@ namespace Trancity
             if (trip.pathes == null || trip.pathes.Length == 0)
             {
                 MessageBox.Show(this,
-                    "У рейса нет трассы — расчёт времени невозможен.",
+                    Localization.Ui("NoPath", "У рейса нет трассы — расчёт времени невозможен.", "Cannot calculate travel time because the trip has no path."),
                     "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                 return;
             }
@@ -525,16 +560,14 @@ namespace Trancity
                 if (r == null)
                 {
                     MessageBox.Show(this,
-                        "Трасса рейса содержит пустой сплайн — расчёт времени невозможен.",
+                        Localization.Ui("EmptySpline", "Трасса рейса содержит пустой сплайн — расчёт времени невозможен.", "Cannot calculate travel time because the trip contains an empty spline."),
                         "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                     return;
                 }
                 if (!IsRoadCompatibleWithTransport(r, tt))
                 {
                     MessageBox.Show(this,
-                        "Вы пытаетесь создать рейс для " + GetTransportNameForMessages(tt)
-                        + " на " + GetSplineCaseForMessages(r)
-                        + ". Пожалуйста, смените тип выбранного ПС и попробуйте ещё раз",
+                        TripTypeError(tt),
                         "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                     return;
                 }
@@ -550,8 +583,7 @@ namespace Trancity
             if (trip.tripStopList == null || trip.tripStopList.Count == 0)
             {
                 MessageBox.Show(this,
-                    "На трассе рейса нет остановок — расчёт времени невозможен.\n"
-                    + "Добавьте остановки и повторите попытку.",
+                    Localization.Ui("NoStops", "На трассе рейса нет остановок. Добавьте остановки и повторите попытку.", "No stops on this trip. Add stops and try again."),
                     "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                 return;
             }
@@ -563,7 +595,7 @@ namespace Trancity
                 if (ts == null || ts.stop == null || ts.stop.road == null)
                 {
                     MessageBox.Show(this,
-                        "Остановка № " + (i + 1) + " в рейсе не привязана к сплайну — расчёт времени невозможен.",
+                        string.Format(Localization.Ui("UnlinkedStop", "Остановка № {0} в рейсе не привязана к сплайну. Расчёт времени невозможен.", "Stop {0} on this trip is not linked to a spline. Cannot calculate travel time."), i + 1),
                         "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                     return;
                 }
@@ -579,7 +611,7 @@ namespace Trancity
             {
                 Engine.Logger.Log("Route_Runs_ComputeTime.Dialog", ex.ToString());
                 MessageBox.Show(this,
-                    "Не удалось открыть диалог расчёта времени.\n" + ex.Message,
+                    Localization.Ui("TimeDialogError", "Не удалось открыть диалог расчёта времени.\n", "Could not open the travel time dialog.\n") + ex.Message,
                     "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Hand);
                 return;
             }
@@ -640,18 +672,11 @@ namespace Trancity
 			}
 		}
 
-		private void RouteRunsTimeBoxTimeChanged(object sender, EventArgs e)
-		{
-			выбранный_рейс.время_прибытия = Route_Runs_Time_Box.Time_Seconds;
-			Narad_Runs_Box_SelectedIndexChanged(sender, e);
-			modified = true;
-		}
-
-	
-
 		private void RouteRunsToParkIndexUpDownValueChanged(object sender, EventArgs e)
 		{
-			выбранный_рейс.inParkIndex = (int)Route_Runs_ToParkIndex_UpDown.Value;
+			if (_suppressRouteRunsSync || выбранный_рейс == null ||
+                выбранный_рейс.inParkIndex == (int)Route_Runs_ToParkIndex_UpDown.Value) return;
+            выбранный_рейс.inParkIndex = (int)Route_Runs_ToParkIndex_UpDown.Value;
 			ОбновитьРаскрашенныеСплайны();
 			modified = true;
 		}
@@ -663,7 +688,8 @@ namespace Trancity
 
         private void RouteTransportTypeBoxSelectedIndexChanged(object sender, EventArgs e)
         {
-            if (Route_TransportType_Box.SelectedIndex >= 0)
+            if (Route_TransportType_Box.SelectedIndex >= 0 && Route_Box.SelectedIndex >= 0 &&
+                выбранный_маршрут.typeOfTransport != Route_TransportType_Box.SelectedIndex)
             {
                 выбранный_маршрут.typeOfTransport = Route_TransportType_Box.SelectedIndex;
 
@@ -674,7 +700,7 @@ namespace Trancity
                 RollingStockUpdate(выбранный_наряд);
 
                 // ★ Тип ПС сменился — парки в наряде надо перефильтровать.
-                RebuildNaradParkList();
+                RebuildNaradParkList(true);
 
                 modified = true;
             }
@@ -682,14 +708,17 @@ namespace Trancity
 
         private void Route_Runs_Time_Box_Validated(object sender, EventArgs e)
 		{
-			выбранный_рейс.время_прибытия = Route_Runs_Time_Box.Time_Seconds;
+			if (_suppressRouteRunsSync || выбранный_рейс == null ||
+                (int)выбранный_рейс.время_прибытия % 86400 == Route_Runs_Time_Box.Time_Seconds) return;
+            выбранный_рейс.время_прибытия = Route_Runs_Time_Box.Time_Seconds;
+            modified = true;
 		}
 
 		private void RollingStockUpdate(Order наряд)
 		{
 			RollingStockBox.Items.Clear();
 			if (Narad_Box.Items.Count <= 0 || Narad_Box.SelectedIndex < 0) return;
-			RollingStockBox.Items.Add("Случайный");
+			RollingStockBox.Items.Add(Localization.current_.random ?? "Случайный");
 			switch (наряд.маршрут.typeOfTransport)
 			{
 			case 0:
@@ -702,14 +731,19 @@ namespace Trancity
 				foreach (МодельТранспорта item3 in Модели.Автобусы) RollingStockBox.Items.Add(item3.name);
 				break;
 			}
-			RollingStockBox.Text = (string)((наряд.transport != "" || наряд.transport != "Случайный") ? наряд.transport : RollingStockBox.Items[0]);
+			RollingStockBox.Text = string.IsNullOrEmpty(наряд.transport) || наряд.transport == "Случайный"
+                ? (string)RollingStockBox.Items[0] : наряд.transport;
 			if (!RollingStockBox.Items.Contains(RollingStockBox.Text))
 				RollingStockBox.Text = (string)RollingStockBox.Items[0];
 		}
 
-		private void RollingStockBox_SelectedIndexChanged(object sender, EventArgs e)
+		private void RollingStockBox_SelectionChangeCommitted(object sender, EventArgs e)
 		{
-			выбранный_наряд.transport = RollingStockBox.Text;
+			if (Narad_Box.SelectedIndex < 0 || RollingStockBox.SelectedIndex < 0) return;
+            string model = RollingStockBox.SelectedIndex == 0 ? "Случайный" : RollingStockBox.Text;
+            if (выбранный_наряд.transport == model) return;
+            выбранный_наряд.transport = model;
+            modified = true;
 		}
 	}
 }

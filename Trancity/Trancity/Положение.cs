@@ -7,6 +7,7 @@ namespace Trancity
 		private IObjectContainer _container;
 
 		public double расстояние;
+        internal double rearOverhang;
 
 		public double отклонение;
 
@@ -83,7 +84,8 @@ namespace Trancity
 			this.расстояние = расстояние;
 			this.отклонение = отклонение;
 			this.высота = высота;
-			comment = null;
+            rearOverhang = 0;
+            comment = null;
 		}
 	}
 }

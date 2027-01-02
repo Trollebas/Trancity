@@ -1,4 +1,4 @@
-using Common;
+﻿using Common;
 using Engine;
 using System;
 using System.Diagnostics;
@@ -126,6 +126,11 @@ namespace Trancity
 
                 while (_running)
                 {
+                    if (MainForm.instance.PauseInBackground(_game.мир, false))
+                    {
+                        Thread.Sleep(32);
+                        continue;
+                    }
                     if (!MyDirectInput.Process() && MyDirectInput.alt_f4)
                         break;
 
@@ -144,7 +149,7 @@ namespace Trancity
                     else
                         _game.мир.Обновить_время();
 
-                    if (sound_flag)
+                    if (sound_flag || Common.MyXAudio2.Device != null)
                         _game.мир.UpdateSound(_game.игроки, _game.активна);
 
                     _game.RenderMain();

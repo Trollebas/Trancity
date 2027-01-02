@@ -52,14 +52,14 @@ namespace Trancity
             if (parkIsTram && !roadIsRail)
             {
                 MessageBox.Show(this,
-                    "Вы пытаетесь создать парк для трамвая на дорогах.",
+                    Localization.Ui("TramDepotError", "Вы пытаетесь создать парк для трамвая на дорогах.", "A tram depot requires tracks. Select a rail spline."),
                     "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                 return false;
             }
             if (!parkIsTram && roadIsRail)
             {
                 MessageBox.Show(this,
-                    "Вы пытаетесь создать парк для автомобильного транспорта на рельсах.",
+                    Localization.Ui("RoadDepotError", "Вы пытаетесь создать парк для автомобильного транспорта на рельсах.", "A bus or trolleybus depot requires roads. Select a road spline."),
                     "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                 return false;
             }
@@ -85,6 +85,7 @@ namespace Trancity
 
         private void panel_MouseDown(object sender, MouseEventArgs e)
         {
+            if (loadingCity) return;
             if (игрок == null || игрок.cameraPosition == null) return;
             if (мир == null || мир.ВсеДороги == null) return;
 
@@ -100,7 +101,7 @@ namespace Trancity
                 return;   // НЕ вызываем process_mouse — решение примем на MouseUp
             }
 
-            process_mouse(e, click: true);
+            process_mouse(e, click: true, mouseDown: true);
         }
 
         private void panel_MouseLeave(object sender, EventArgs e)
@@ -130,6 +131,7 @@ namespace Trancity
 
         private void panel_MouseMove(object sender, MouseEventArgs e)
         {
+            if (loadingCity) return;
             if (игрок == null || игрок.cameraPosition == null) return;
             if (мир == null || мир.ВсеДороги == null) return;
             if (Cursor_x_Status == null || Cursor_y_Status == null) return;
@@ -179,12 +181,13 @@ namespace Trancity
                 process_mouse(e, click: false);
             }
 
-            //Cursor_x_Status.Text = "x: " + (cursor_pos.x / 1000.0).ToString("0.000") + " км";
-           // Cursor_y_Status.Text = "y: " + (cursor_pos.y / 1000.0).ToString("0.000") + " км";
+            //Cursor_x_Status.Text = "x: " + (cursor_pos.x / 1000.0).ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
+           // Cursor_y_Status.Text = "y: " + (cursor_pos.y / 1000.0).ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
         }
 
         private void panel_MouseUp(object sender, MouseEventArgs e)
         {
+            if (loadingCity) return;
             if (игрок == null) return;
             mouse_args = e;
 
@@ -214,6 +217,7 @@ namespace Trancity
 
         private void panel_MouseWheel(object sender, MouseEventArgs e)
         {
+            if (loadingCity) return;
             bool ctrlHeld = (Control.ModifierKeys & Keys.Control) != 0;
             bool shiftHeld = (Control.ModifierKeys & Keys.Shift) != 0;
             if (игрок == null || игрок.cameraPosition == null) return;
@@ -221,6 +225,13 @@ namespace Trancity
 
             int notches = e.Delta / 120;
             if (notches == 0) notches = (e.Delta > 0 ? 1 : -1);
+
+            if (modelKey && CreationModels() != null &&
+                (!IsBuilding() || строящаяся_дорога != null || _pendingAction is AddObjectAction))
+            {
+                CycleCreationModel(notches);
+                return;
+            }
 
             // ★ F + колесо = строго 5° за щелчок для всех вращаемых элементов.
             bool fHeld = IsKeyPressed(Keys.F);
@@ -334,10 +345,7 @@ namespace Trancity
                 }
                 else
                 {
-                    строящиеся_провода.направление = WrapAngle(строящиеся_провода.направление + angStepWire);
-                    строящиеся_провода.направления[0] = WrapAngle(строящиеся_провода.направления[0] + angStepWire);
-                    строящиеся_провода.направления[1] = WrapAngle(строящиеся_провода.направления[1] + angStepWire);
-                    строящиеся_провода.Обновить();
+                    RotateWire(строящиеся_провода, angStepWire);
                 }
                 process_mouse(mouse_args, click: false);
                 return;
@@ -396,12 +404,18 @@ namespace Trancity
             }
 
             // ---- 6. Масштаб (когда ничего не строим) ----
-            if (e.Delta > 0 && MyDirect3D.масштаб < 50.0) MyDirect3D.масштаб += 1.0;
-            if (e.Delta < 0 && MyDirect3D.масштаб > 1.0) MyDirect3D.масштаб -= 1.0;
+            if (e.Delta != 0) ChangeEditorZoom(e.Delta > 0);
+        }
 
-            // Автопереключение карты: при отдалении до порога включаем режим карты,
-            // при приближении — обратно. Порог 2.0 — чуть выше минимума 1.0, чтобы
-            // «карта» успевала включиться до крайнего отдаления.
+        private void ChangeEditorZoom(bool zoomIn)
+        {
+            // На синей карте добавляем промежуточные шаги от 1,0 до 0,2.
+            double scale = MyDirect3D.масштаб;
+            if (scale < 1.0 || (!zoomIn && scale == 1.0 && MyDirect3D.карта))
+                MyDirect3D.масштаб = Math.Max(0.2, Math.Round(scale + (zoomIn ? 0.2 : -0.2), 1));
+            else
+                MyDirect3D.масштаб = Math.Max(1.0, Math.Min(50.0, scale + (zoomIn ? 1.0 : -1.0)));
+
             const double mapThreshold = 2.0;
             bool wantMap = MyDirect3D.масштаб <= mapThreshold;
 
@@ -451,7 +465,7 @@ namespace Trancity
 
             if (строящаяся_дорога != null) { строящаяся_дорога = null; _activeSnap = ActiveSnapKind.None;
                 _candidateSnap = ActiveSnapKind.None; had = true; }
-            if (строящиеся_провода != null) { строящиеся_провода = null; _wireSnapActive = false; had = true; }
+            if (строящиеся_провода != null) { строящиеся_провода = null; had = true; }
             if (строящаяся_остановка != null) { строящаяся_остановка = null; had = true; }
             if (строящийся_объект != null) { строящийся_объект = null; had = true; }
             if (строящийся_светофор != null) { строящийся_светофор = null; had = true; }
@@ -599,6 +613,11 @@ namespace Trancity
 
             public bool PreFilterMessage(ref Message m)
             {
+                if ((m.Msg == 0x100 || m.Msg == 0x101) && Form.ActiveForm == _editor &&
+                    _editor._editorReady && !_editor.loadingCity && !_editor.savingZip &&
+                    (m.Msg == 0x101 || (ModifierKeys & (Keys.Control | Keys.Alt)) == 0))
+                    return _editor.BuildKey((Keys)m.WParam.ToInt32(), m.Msg == 0x100,
+                        (m.LParam.ToInt64() & (1L << 30)) != 0);
                 if (m.Msg != WM_MOUSEWHEEL) return false;
                 if (_editor == null || _editor.renderPanel == null) return false;
                 if (!_editor.renderPanel.Visible) return false;
@@ -608,6 +627,8 @@ namespace Trancity
                 if (Form.ActiveForm != null && Form.ActiveForm != _editor) return false;
 
                 var screenPt = Cursor.Position;
+                int wheel = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+                if (_editor.ScrollEditorList(screenPt, wheel)) return true;
                 var panelRect = _editor.renderPanel.RectangleToScreen(
                                     _editor.renderPanel.ClientRectangle);
                 if (!panelRect.Contains(screenPt)) return false;
@@ -626,8 +647,7 @@ namespace Trancity
                     }
                 }
 
-                int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
-                _editor.HandleMouseWheel(delta);
+                _editor.HandleMouseWheel(wheel);
                 return true;
             }
         }
@@ -653,12 +673,10 @@ namespace Trancity
             Engine.Logger.Log(tag, text);
         }
 
-        private bool _wireSnapActive = false;
-        private bool _snapStart = false; // Какой конец привязан: true = начало, false = конец
 
-        private void process_mouse(MouseEventArgs e, bool click)
+        private void process_mouse(MouseEventArgs e, bool click, bool mouseDown = false)
 		{
-            if (!_editorReady) return;
+            if (loadingCity || !_editorReady) return;
             if (игрок == null || игрок.cameraPosition == null) return;
             if (мир == null) return;
             if (MyDirect3D.device == null) return;
@@ -680,9 +698,21 @@ namespace Trancity
                     && строящиеся_провода == null
                     && строящийся_объект == null);
 
-            Положение положение = needPosition
-                ? мир.Найти_ближайшее_положение(cursor_pos)
-                : default(Положение);
+            bool routeClick = click && e.Button == MouseButtons.Left && Route_Button.Pushed &&
+                Route_Box.SelectedIndex >= 0 && Route_Runs_Box.SelectedIndex >= 0;
+            var pickPoint = cursor_pos;
+            if (mouseDown && MyDirect3D.масштаб > 0)
+                pickPoint = new DoublePoint(игрок.cameraPosition.x + (e.X - renderPanel.Width / 2) / MyDirect3D.масштаб,
+                    игрок.cameraPosition.z - (e.Y - renderPanel.Height / 2) / MyDirect3D.масштаб);
+            Положение положение = default(Положение);
+            if (routeClick)
+                положение = FindTripSpline(pickPoint, выбранный_рейс, выбранный_маршрут.typeOfTransport);
+            else if (click && (Rail_Button.Pushed || Park_Button.Pushed || Stops_Button.Pushed ||
+                Signals_Button.Pushed || Svetofor_Button.Pushed))
+                положение = World.NearestSpline(pickPoint, мир.ВсеДороги, editorTolerance:
+                    Rail_Button.Pushed || Park_Button.Pushed ? 1.5 : 4.0);
+            else if (needPosition)
+                положение = мир.Найти_ближайшее_положение(pickPoint);
 
             if (строящаяся_дорога == null)
             {
@@ -693,12 +723,11 @@ namespace Trancity
                         // ---- РЕЖИМ УДАЛЕНИЯ ----
                         Road target = положение.Дорога;
 
-                        // Fallback: обычный поиск не нашёл — ищем ближайший сплайн
-                        // в радиусе 5 м по концам или по bounding_sphere.
+                        // Вне полотна разрешаем попадание только рядом с концом.
                         if (target == null)
                         {
-                            DoublePoint cp = cursor_pos;
-                            double bestDist = 5.0;
+                            DoublePoint cp = pickPoint;
+                        double bestDist = 1.5;
                             Road bestRoad = null;
                             Road[] array = мир.ВсеДороги;
                             for (int i = 0; i < array.Length; i++)
@@ -710,12 +739,6 @@ namespace Trancity
                                 double d1 = (r.концы[1] - cp).Modulus;
                                 double d = Math.Min(d0, d1);
 
-                                if (r.bounding_sphere != null)
-                                {
-                                    double dSph = (r.bounding_sphere.position.XZPoint - cp).Modulus
-                                                - r.bounding_sphere.radius;
-                                    if (dSph < d) d = dSph;
-                                }
 
                                 if (d < bestDist) { bestDist = d; bestRoad = r; }
                             }
@@ -731,7 +754,8 @@ namespace Trancity
                     else
                     {
                         // ---- РЕЖИМ ВЫБОРА ----
-                        Splines_Instance_Box.SelectedIndex = FindSplinesComboIndex(положение.Дорога);
+                    Splines_Instance_Box.SelectedIndex = FindSplinesComboIndex(положение.Дорога);
+                    Check_All_Splines_Boxes();
                         time_color = 2.0;
                         ОбновитьРаскрашенныеСплайны();
                     }
@@ -829,7 +853,7 @@ namespace Trancity
 
                      DoublePoint snapP0 = строящаяся_дорога.концы[0];
                      DoublePoint snapP1 = строящаяся_дорога.концы[1];
-                     const double snapTol = 4.5;
+                     const double snapTol = 1.5;
 
                      bool stageStart = (строительство_дороги == Стадия_стоительства.Нет);
                      bool canSnapEnd0 = (строительство_дороги == Стадия_стоительства.Нет ||
@@ -1617,8 +1641,9 @@ namespace Trancity
                         // 1) Пара троллейбусных проводов.
                         double bestPair = 3.0;
                         Контактный_провод pair0 = null, pair1 = null;
-                        for (int i = 0; i < мир.контактныеПровода.Length - 1; i += 2)
+                        foreach (int i in trolleyLookup.Find(мир.контактныеПровода, cp, bestPair, true))
                         {
+                            if (i + 1 >= мир.контактныеПровода.Length) continue;
                             var w1 = мир.контактныеПровода[i];
                             var w2 = мир.контактныеПровода[i + 1];
                             if (w1 == null || w2 == null) continue;
@@ -1640,7 +1665,7 @@ namespace Trancity
                             // 2) Одиночный трамвайный провод.
                             double bestTram = 3.0;
                             Трамвайный_контактный_провод tram = null;
-                            for (int i = 0; i < мир.контактныеПровода2.Length; i++)
+                            foreach (int i in tramLookup.Find(мир.контактныеПровода2, cp, bestTram, false))
                             {
                                 var w = мир.контактныеПровода2[i];
                                 if (w == null) continue;
@@ -1663,304 +1688,54 @@ namespace Trancity
             }
             else
 			{
-				DoublePoint point8 = new DoublePoint(20.0, 0.0);
-				DoublePoint point9 = new DoublePoint(-20.0, 0.0);
-                DoublePoint doublePoint10 = (shift ? cursor_pos.RoundPoint : cursor_pos);
-                DoublePoint RotateOffset(DoublePoint baseOffset, double angle)
+				
+                var line = строящиеся_провода;
+                bool flag5 = line is Строящиеся_трамвайные_провода;
+                var wires = flag5 ? (Контактный_провод[])мир.контактныеПровода2 : мир.контактныеПровода;
+                var cursor = cursor_pos;
+                // При MouseDown используем координаты события, даже если мышь уже сместилась.
+                if (mouseDown && e.Button == MouseButtons.Left && MyDirect3D.масштаб > 0)
+                    cursor = new DoublePoint(игрок.cameraPosition.x + (e.X - renderPanel.Width / 2) / MyDirect3D.масштаб,
+                        игрок.cameraPosition.z - (e.Y - renderPanel.Height / 2) / MyDirect3D.масштаб);
+                double h0 = line.высота[0], h1 = line.высота[1];
+                double dir0 = line.направления[0], dir1 = line.направления[1];
+                int moving = PositionWire(line, wires, cursor, shift ? cursor.RoundPoint : cursor, MyDirect3D.масштаб, ctrl, line.ReversePreview((ModifierKeys & Keys.Alt) != 0));
+                line.Обновить();
+                if (!click || e.Button != MouseButtons.Left)
                 {
-                    DoublePoint copy = new DoublePoint(baseOffset.x, baseOffset.y);
-                    DoublePoint dir = new DoublePoint(angle);
-                    copy.Multyply(ref dir);   // ← теперь изменяется copy
-                    return copy;
+                    // После отвязки оставляем курс синей секции. В пролёте
+                    // временная привязка не должна сбрасывать ручной угол.
+                    if (line.стадия != Стадия_стоительства.Нет)
+                    {
+                        line.направления[0] = dir0;
+                        line.направления[1] = dir1;
+                    }
+                    line.высота[0] = h0;
+                    line.высота[1] = h1;
                 }
-                // ★ ГИСТЕРЕЗИС: если мы уже привязались, но мышь ушла слишком далеко,
-                //   отпускаем привязку (чтобы провод не застревал навсегда).
-                if (_wireSnapActive)
+                if (click && e.Button == MouseButtons.Left)
                 {
-                    DoublePoint fixedPoint = _snapStart ? строящиеся_провода.концы[0] : строящиеся_провода.концы[1];
-                    if ((doublePoint10 - fixedPoint).Modulus > 2.5)
-                        _wireSnapActive = false;
-                }
-
-                bool flag3 = false;
-                bool flag4 = false;
-                //    switch (строящиеся_провода.стадия)
-                //    {
-                //        case Стадия_стоительства.Нет:
-                //            строящиеся_провода.концы[0] = doublePoint10;
-                //            строящиеся_провода.концы[1] = doublePoint10 + RotateOffset(point8, строящиеся_провода.направление);
-                //            break;
-                //        case Стадия_стоительства.Второй_конец:
-                //            строящиеся_провода.концы[1] = doublePoint10;
-                //            break;
-                //        case Стадия_стоительства.Первый_конец:
-                //            строящиеся_провода.концы[0] = doublePoint10;
-                //            break;
-                //    }
-
-                switch (строящиеся_провода.стадия)
-                {
+                    switch (line.стадия)
+                    {
                     case Стадия_стоительства.Нет:
-                        if (!_wireSnapActive || !_snapStart) строящиеся_провода.концы[0] = doublePoint10;
-                        if (!_wireSnapActive || _snapStart) строящиеся_провода.концы[1] = строящиеся_провода.концы[0] + RotateOffset(point8, строящиеся_провода.направление);
+                        line.стадия = moving == 0 ? Стадия_стоительства.Второй_конец : Стадия_стоительства.Первый_конец;
                         break;
                     case Стадия_стоительства.Второй_конец:
-                        if (!_wireSnapActive || _snapStart) строящиеся_провода.концы[1] = doublePoint10;
-                        break;
                     case Стадия_стоительства.Первый_конец:
-                        if (!_wireSnapActive || !_snapStart) строящиеся_провода.концы[0] = doublePoint10;
-                        break;
-                }
-
-                bool flag5 = строящиеся_провода is Строящиеся_трамвайные_провода;
-				if ((строящиеся_провода.концы[1] - строящиеся_провода.концы[0]).Modulus > 1.0)
-				{
-                    if (!flag5)
-                    {
-                        const double wireSnapTol = 4.0;
-                        bool canSnap0 = (строящиеся_провода.стадия == Стадия_стоительства.Нет || строящиеся_провода.стадия == Стадия_стоительства.Первый_конец);
-                        bool canSnap1 = (строящиеся_провода.стадия == Стадия_стоительства.Нет || строящиеся_провода.стадия == Стадия_стоительства.Второй_конец);
-
-                        double bestDist0 = wireSnapTol;
-                        Контактный_провод best0_1 = null, best0_2 = null;
-                        DoublePoint best0Pos = default;
-                        bool best0IsStart = false;
-
-                        double bestDist1 = wireSnapTol;
-                        Контактный_провод best1_1 = null, best1_2 = null;
-                        DoublePoint best1Pos = default;
-                        bool best1IsStart = false;
-
-                        for (int j = 0; j < мир.контактныеПровода.Length - 1; j += 2)
-                        {
-                            Контактный_провод w1 = мир.контактныеПровода[j];
-                            Контактный_провод w2 = мир.контактныеПровода[j + 1];
-                            if (w1 == null || w2 == null) continue;
-
-                            if (canSnap0)
-                            {
-                                DoublePoint targetA = (w1.конец + w2.конец) / 2.0;
-                                double dA = (doublePoint10 - targetA).Modulus;
-                                if (dA < bestDist0) { bestDist0 = dA; best0_1 = w1; best0_2 = w2; best0Pos = targetA; best0IsStart = false; }
-
-                                DoublePoint targetD = (w1.начало + w2.начало) / 2.0;
-                                double dD = (doublePoint10 - targetD).Modulus;
-                                if (dD < bestDist0) { bestDist0 = dD; best0_1 = w1; best0_2 = w2; best0Pos = targetD; best0IsStart = true; }
-                            }
-
-                            if (canSnap1)
-                            {
-                                DoublePoint targetB = (w1.начало + w2.начало) / 2.0;
-                                if ((строящиеся_провода.концы[0] - targetB).Modulus > 1.0) // Защита от схлопывания
-                                {
-                                    double dB = (doublePoint10 - targetB).Modulus;
-                                    if (dB < bestDist1) { bestDist1 = dB; best1_1 = w1; best1_2 = w2; best1Pos = targetB; best1IsStart = true; }
-                                }
-
-                                DoublePoint targetC = (w1.конец + w2.конец) / 2.0;
-                                if ((строящиеся_провода.концы[0] - targetC).Modulus > 1.0) // Защита от схлопывания
-                                {
-                                    double dC = (doublePoint10 - targetC).Modulus;
-                                    if (dC < bestDist1) { bestDist1 = dC; best1_1 = w1; best1_2 = w2; best1Pos = targetC; best1IsStart = false; }
-                                }
-                            }
-                        }
-
-                        if (best0_1 != null && (best1_1 == null || bestDist0 <= bestDist1))
-                        {
-                            flag4 = true;
-                            строящиеся_провода.концы[0] = best0Pos;
-                            строящиеся_провода.начало = new DoublePoint[2] { best0IsStart ? best0_1.начало : best0_1.конец, best0IsStart ? best0_2.начало : best0_2.конец };
-
-                            double targetDir = best0_1.направление;
-                            if (best0IsStart) targetDir = WrapAngle(targetDir + Math.PI);
-
-                            строящиеся_провода.направления[0] = targetDir;
-                            строящиеся_провода.направления[1] = targetDir;
-                            строящиеся_провода.высота[0] = best0IsStart ? best0_1.высота[0] : best0_1.высота[1];
-                            строящиеся_провода.высота[1] = строящиеся_провода.высота[0];
-                            строящиеся_провода.направление = targetDir;
-
-                            if (строящиеся_провода.стадия == Стадия_стоительства.Нет)
-                                строящиеся_провода.концы[1] = строящиеся_провода.концы[0] + RotateOffset(point8, targetDir);
-                        }
-                        else if (best1_1 != null)
-                        {
-                            flag3 = true;
-                            строящиеся_провода.концы[1] = best1Pos;
-                            строящиеся_провода.конец = new DoublePoint[2] { best1IsStart ? best1_1.начало : best1_1.конец, best1IsStart ? best1_2.начало : best1_2.конец };
-
-                            // Без Math.PI, чтобы провод не переворачивался
-                            double targetDir = best1_1.направление;
-
-                            строящиеся_провода.направления[1] = targetDir;
-                            строящиеся_провода.направления[0] = targetDir;
-                            строящиеся_провода.высота[1] = best1IsStart ? best1_1.высота[0] : best1_1.высота[1];
-                            строящиеся_провода.высота[0] = строящиеся_провода.высота[1];
-                            строящиеся_провода.направление = targetDir;
-
-                            if (строящиеся_провода.стадия == Стадия_стоительства.Нет)
-                                строящиеся_провода.концы[0] = строящиеся_провода.концы[1] + RotateOffset(point9, targetDir);
-                        }
-                    }
-                    else
-                    {
-                        const double tramSnapTol = 4.0;
-                        bool canSnap0 = (строящиеся_провода.стадия == Стадия_стоительства.Нет || строящиеся_провода.стадия == Стадия_стоительства.Первый_конец);
-                        bool canSnap1 = (строящиеся_провода.стадия == Стадия_стоительства.Нет || строящиеся_провода.стадия == Стадия_стоительства.Второй_конец);
-
-                        double bestDist0 = tramSnapTol;
-                        Трамвайный_контактный_провод best0 = null;
-                        bool best0IsStart = false;
-
-                        double bestDist1 = tramSnapTol;
-                        Трамвайный_контактный_провод best1 = null;
-                        bool best1IsStart = false;
-
-                        for (int k = 0; k < мир.контактныеПровода2.Length; k++)
-                        {
-                            Трамвайный_контактный_провод w = мир.контактныеПровода2[k];
-                            if (w == null) continue;
-
-                            if (canSnap0)
-                            {
-                                double dEnd = (doublePoint10 - w.конец).Modulus;
-                                if (dEnd < bestDist0) { bestDist0 = dEnd; best0 = w; best0IsStart = false; }
-
-                                double dStart = (doublePoint10 - w.начало).Modulus;
-                                if (dStart < bestDist0) { bestDist0 = dStart; best0 = w; best0IsStart = true; }
-                            }
-
-                            if (canSnap1)
-                            {
-                                double dEnd = (doublePoint10 - w.конец).Modulus;
-                                if ((строящиеся_провода.концы[0] - w.конец).Modulus > 1.0 && dEnd < bestDist1) { bestDist1 = dEnd; best1 = w; best1IsStart = false; }
-
-                                double dStart = (doublePoint10 - w.начало).Modulus;
-                                if ((строящиеся_провода.концы[0] - w.начало).Modulus > 1.0 && dStart < bestDist1) { bestDist1 = dStart; best1 = w; best1IsStart = true; }
-                            }
-                        }
-
-                        if (best0 != null && (best1 == null || bestDist0 <= bestDist1))
-                        {
-                            flag4 = true;
-                            строящиеся_провода.концы[0] = best0IsStart ? best0.начало : best0.конец;
-                            строящиеся_провода.начало = new DoublePoint[1] { best0IsStart ? best0.начало : best0.конец };
-
-                            double targetDir = best0.направление;
-                            if (best0IsStart) targetDir = WrapAngle(targetDir + Math.PI);
-
-                            строящиеся_провода.направления[0] = targetDir;
-                            строящиеся_провода.направления[1] = targetDir;
-                            строящиеся_провода.высота[0] = best0IsStart ? best0.высота[0] : best0.высота[1];
-                            строящиеся_провода.высота[1] = строящиеся_провода.высота[0];
-                            строящиеся_провода.направление = targetDir;
-
-                            if (строящиеся_провода.стадия == Стадия_стоительства.Нет)
-                                строящиеся_провода.концы[1] = строящиеся_провода.концы[0] + RotateOffset(point8, targetDir);
-                        }
-                        else if (best1 != null)
-                        {
-                            flag3 = true;
-                            строящиеся_провода.концы[1] = best1IsStart ? best1.начало : best1.конец;
-                            строящиеся_провода.конец = new DoublePoint[1] { best1IsStart ? best1.начало : best1.конец };
-
-                            double targetDir = best1.направление;
-                            if (best1IsStart) targetDir = WrapAngle(targetDir + Math.PI);
-
-                            строящиеся_провода.направления[1] = targetDir;
-                            строящиеся_провода.направления[0] = targetDir;
-                            строящиеся_провода.высота[1] = best1IsStart ? best1.высота[0] : best1.высота[1];
-                            строящиеся_провода.высота[0] = строящиеся_провода.высота[1];
-                            строящиеся_провода.направление = targetDir;
-
-                            if (строящиеся_провода.стадия == Стадия_стоительства.Нет)
-                                строящиеся_провода.концы[0] = строящиеся_провода.концы[1] + RotateOffset(point9, targetDir);
-                        }
-                    } //до сюда
-                }
-                if (строящиеся_провода.стадия == Стадия_стоительства.Нет)
-                {
-                    if (!flag4 && !flag3)
-                    {
-                        строящиеся_провода.концы[1] = строящиеся_провода.концы[0] + RotateOffset(point8, строящиеся_провода.направление);
-                        строящиеся_провода.начало = null;
-                        строящиеся_провода.конец = null;
-                        if (flag5) ((Строящиеся_трамвайные_провода)строящиеся_провода).flag = false;
-                    }
-                }
-                else if (строящиеся_провода.стадия == Стадия_стоительства.Второй_конец)
-                {
-                    if (!flag3)
-                    {
-                        DoublePoint doublePoint12 = строящиеся_провода.концы[1] - строящиеся_провода.концы[0];
-                        DoublePoint point10 = new DoublePoint(строящиеся_провода.направление);
-                        doublePoint12.Divide(ref point10);
-                        if (ctrl) doublePoint12.y = 0.0;
-                        if (doublePoint12.x < 1.0) doublePoint12.x = 1.0;
-                        doublePoint12.Multyply(ref point10);
-                        строящиеся_провода.концы[1] = doublePoint12.Add(ref строящиеся_провода.концы[0]);
-                        строящиеся_провода.конец = null;
-                    }
-                    else
-                    {
-                        // ★ Если конец привязан, тянем начало за мышкой (провод продлевается)
-                        DoublePoint toMouse = doublePoint10 - строящиеся_провода.концы[1];
-                        DoublePoint backDir = new DoublePoint(строящиеся_провода.направление + Math.PI);
-                        double proj = toMouse.x * Math.Cos(backDir.Angle) + toMouse.y * Math.Sin(backDir.Angle);
-
-                        if (proj < 1.0) proj = 1.0; // не даем проводу схлопнуться
-                        строящиеся_провода.концы[0] = строящиеся_провода.концы[1] + RotateOffset(new DoublePoint(proj, 0), backDir.Angle);
-                    }
-                }
-                else if (строящиеся_провода.стадия == Стадия_стоительства.Первый_конец)
-                {
-                    if (!flag4)
-                    {
-                        DoublePoint doublePoint13 = строящиеся_провода.концы[0] - строящиеся_провода.концы[1];
-                        DoublePoint point11 = new DoublePoint(строящиеся_провода.направление + Math.PI);
-                        doublePoint13.Divide(ref point11);
-                        if (ctrl) doublePoint13.y = 0.0;
-                        if (doublePoint13.x < 1.0) doublePoint13.x = 1.0;
-                        doublePoint13.Multyply(ref point11);
-                        строящиеся_провода.концы[0] = doublePoint13.Add(ref строящиеся_провода.концы[1]);
-                        строящиеся_провода.начало = null;
-                    }
-                    else
-                    {
-                        // ★ Если начало привязано, тянем конец за мышкой (провод продлевается)
-                        DoublePoint toMouse = doublePoint10 - строящиеся_провода.концы[0];
-                        DoublePoint dir = new DoublePoint(строящиеся_провода.направление);
-                        double proj = toMouse.x * Math.Cos(dir.Angle) + toMouse.y * Math.Sin(dir.Angle);
-
-                        if (proj < 1.0) proj = 1.0; // не даем проводу схлопнуться
-                        строящиеся_провода.концы[1] = строящиеся_провода.концы[0] + RotateOffset(new DoublePoint(proj, 0), dir.Angle);
-                    }
-                }
-                строящиеся_провода.Обновить();
-				if (click && e.Button == MouseButtons.Left)
-				{
-                    _wireSnapActive = false;
-                    switch (строящиеся_провода.стадия)
-					{
-					case Стадия_стоительства.Нет:
-						if (!flag4) строящиеся_провода.стадия = (flag3 ? Стадия_стоительства.Первый_конец : Стадия_стоительства.Второй_конец);
-						else строящиеся_провода.стадия = Стадия_стоительства.Второй_конец;
-						break;
-					case Стадия_стоительства.Второй_конец:
-					case Стадия_стоительства.Первый_конец:
-						строящиеся_провода.стадия = Стадия_стоительства.Нет;
-                            // ★ Снимок флагов ДО изменения обработчиком. Захватываем здесь,
+                        line.стадия = Стадия_стоительства.Нет;
+                        // ★ Снимок флагов ДО изменения обработчиком. Захватываем здесь,
                             //   а не в RegisterPendingAction, потому что только здесь точно
                             //   известно: чужие провода ещё в исходном состоянии.
-                            _wireFlagsBeforeCommit = CaptureWireFlags(null);
+                            var nearbyTrolley = trolleyLookup.CrossingCandidates(мир.контактныеПровода, line.провода, flag5 ? 1 : 2);
+                            var nearbyTram = flag5 ? null : tramLookup.CrossingCandidates(мир.контактныеПровода2, line.провода, 2);
+                            _wireFlagsBeforeCommit = CaptureWireFlags(nearbyTrolley, nearbyTram, null);
                             const int WireEditColor = 0xF2B65C;
                             строящиеся_провода.провода[0].color = WireEditColor;
                             if (!flag5) строящиеся_провода.провода[1].color = WireEditColor;
                             if (flag5)
 						{
 							строящиеся_провода.провода[0].обесточенный = false;
-							Контактный_провод[] контактныеПровода = мир.контактныеПровода;
+							Контактный_провод[] контактныеПровода = nearbyTrolley;
 							foreach (Контактный_провод контактный_провод3 in контактныеПровода)
 							{
 								if (строящиеся_провода.провода[0].обесточенный) break;
@@ -1983,7 +1758,7 @@ namespace Trancity
 						}
 						else
 						{
-							Трамвайный_контактный_провод[] контактныеПровода2 = мир.контактныеПровода2;
+							Контактный_провод[] контактныеПровода2 = nearbyTram;
 							foreach (Контактный_провод контактный_провод4 in контактныеПровода2)
 							{
 								DoublePoint doublePoint17 = контактный_провод4.конец - контактный_провод4.начало;
@@ -2002,7 +1777,7 @@ namespace Trancity
 									}
 								}
 							}
-							Контактный_провод[] контактныеПровода = мир.контактныеПровода;
+							Контактный_провод[] контактныеПровода = nearbyTrolley;
 							foreach (Контактный_провод контактный_провод5 in контактныеПровода)
 							{
 								DoublePoint doublePoint20 = контактный_провод5.конец - контактный_провод5.начало;
@@ -2030,27 +1805,27 @@ namespace Trancity
 						}
                         // ★ Запоминаем конечную точку, чтобы следующее превью
 						//   автоматически стартовало от неё.
-						_lastWireStart  = строящиеся_провода.концы[1];
-						_lastWireDir    = строящиеся_провода.направление;
-						_lastWireHeight = строящиеся_провода.высота[1];
-						_lastWireTram   = flag5;
+						_lastWireEnd = moving;
+                        _lastWireStart = line.концы[moving];
+                        _lastWireDir = WrapAngle(2 * line.направления[moving] - line.направление);
+                        _lastWireHeight = line.высота[moving];
+                        _lastWireTram   = flag5;
 						_lastWireValid  = true;
                             // ★ Передаём оба снимка в action перед тем, как запушить в undo-стек.
                             if (_pendingAction is AddWiresAction aw)
                             {
                                 aw.BeforeWireSnapshot = _wireFlagsBeforeCommit;
-                                aw.AfterWireSnapshot = CaptureWireFlags(aw.Wires);
+                                aw.AfterWireSnapshot = CaptureWireFlags(nearbyTrolley, nearbyTram, aw.Wires);
                             }
                             else if (_pendingAction is AddTramWireAction atw)
                             {
                                 atw.BeforeWireSnapshot = _wireFlagsBeforeCommit;
-                                atw.AfterWireSnapshot = CaptureWireFlags(atw.Wires);
+                                atw.AfterWireSnapshot = CaptureWireFlags(nearbyTrolley, nearbyTram, atw.Wires);
                             }
                             _wireFlagsBeforeCommit = null;
                             DoPendingAction();
                         ОбновитьРаскрашенныеПровода();
                         modified = true;
-                        _wireSnapActive = false;
                         строящиеся_провода = null;
 						toolBar_ButtonClick(null, new ToolBarButtonClickEventArgs(null));
 						break;
@@ -2168,35 +1943,15 @@ namespace Trancity
                     }
                 }
 
-                if (Route_Button.Pushed && Route_Box.SelectedIndex >= 0 && Route_Runs_Box.SelectedIndex >= 0)
+                if (routeClick)
                 {
                     Trip trip = выбранный_рейс;
-                    if (trip != null)
-                    {
-                        int tt = выбранный_маршрут.typeOfTransport;
-
-                        if (!IsRoadCompatibleWithTransport(положение.Дорога, tt))
-                        {
-                            MessageBox.Show(this,
-                                "Вы пытаетесь создать рейс для " + GetTransportNameForMessages(tt)
-                                + " на " + GetSplineCaseForMessages(положение.Дорога)
-                                + ". Пожалуйста, смените тип выбранного ПС и попробуйте ещё раз",
-                                "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                            return;
-                        }
-
-                        List<Road> list2 = new List<Road>(trip.pathes);
-                        if (trip.дорога_прибытия == положение.Дорога)
-                            list2.RemoveAt(trip.pathes.Length - 1);
-                        else if (trip.pathes.Length == 0
-                                 || new List<Road>(trip.дорога_прибытия.следующиеДороги).Contains(положение.Дорога))
-                            list2.Add(положение.Дорога);
-
-                        trip.pathes = list2.ToArray();
-                        Route_Runs_ToParkIndex_UpDown.Maximum = выбранный_рейс.pathes.Length;
-                        ОбновитьРаскрашенныеСплайны();
-                        modified = true;
-                    }
+                    var path = new List<Road>(trip.pathes);
+                    if (trip.дорога_прибытия == положение.Дорога)
+                        path.RemoveAt(path.Count - 1);
+                    else
+                        path.Add(положение.Дорога);
+                    ChangeTripPath(trip, path.ToArray());
                 }
             }
 
@@ -2211,7 +1966,7 @@ namespace Trancity
             if (click && e.Button == MouseButtons.Left && !anyBuilding)
             {
                 if (Stops_Button.Pushed)
-                    HandleStopClick(положение);
+                    HandleStopClick(положение, pickPoint);
 
                 else if (Svetofor_Button.Pushed)
                     TrySelectSvetoforAtCursor();
@@ -2222,7 +1977,7 @@ namespace Trancity
 
             if (строящийся_объект != null)
             {
-                строящийся_объект.position = cursor_pos;
+                строящийся_объект.position = ObjectPlacementPoint(pickPoint, shift);
                 if (click && e.Button == MouseButtons.Left)
                 {
                     DoPendingAction();
@@ -2233,32 +1988,32 @@ namespace Trancity
             }
             else if (Object_Button.Pushed && мир.объекты.Count > 0 && click && e.Button == MouseButtons.Left)
             {
-                double num8 = 250.0;
-                int num9 = -1;
-                DoublePoint cp = cursor_pos;
-                for (int num10 = 0; num10 < мир.объекты.Count; num10++)
+                double best = double.PositiveInfinity;
+                int index = -1;
+                bool meshHit = false;
+                foreach (int i in ObjectsNear(pickPoint))
                 {
-                    var obj = мир.объекты[num10];
+                    var obj = мир.объекты[i];
                     if (obj == null) continue;
-
-                    DoublePoint pos = (obj.bounding_sphere != null)
-                        ? obj.bounding_sphere.position.XZPoint
-                        : obj.position;   // фолбэк для моделей без bbox
-
-                    double modulus = (pos - cp).Modulus;
-                    if (modulus < num8) { num8 = modulus; num9 = num10; }
+                    var bounds = obj.bounding_sphere;
+                    double distance = (obj.position - pickPoint).Modulus;
+                    bool hit = false;
+                    if (bounds != null)
+                    {
+                        double centerDistance = (bounds.position.XZPoint - pickPoint).Modulus;
+                        distance = Math.Min(distance, centerDistance);
+                        if (centerDistance <= bounds.radius)
+                            hit = obj.HitFromAbove(pickPoint, obj.GetMatrix(0), bounds.position.y + bounds.radius + 1);
+                    }
+                    if (!hit && (meshHit || distance > 4)) continue;
+                    if (hit == meshHit && distance >= best) continue;
+                    meshHit = hit;
+                    best = distance;
+                    index = i;
                 }
-                if (num9 >= 0) Objects_Instance_Box.SelectedIndex = num9;
+                if (index >= 0 && index < Objects_Instance_Box.Items.Count)
+                    Objects_Instance_Box.SelectedIndex = index;
                 return;
-            }
-            if (click && e.Button == MouseButtons.Left)
-            {
-                if (Stops_Button.Pushed && строящаяся_остановка == null)
-                    TrySelectStopAtCursor();
-                else if (Svetofor_Button.Pushed && строящийся_светофор == null && строящийся_светофорный_сигнал == null)
-                    TrySelectSvetoforAtCursor();
-                else if (Signals_Button.Pushed && строящийся_сигнал_сигнальной_системы == null && строящийся_элемент_сигнальной_системы == null)
-                    TrySelectSignalAtCursor();
             }
             // ★ Удержание закреплённого конца кривой. Road.ОбновитьСтруктуру()
             //   для кривых пересчитывает оба конца, поэтому в конце каждого кадра
@@ -2318,7 +2073,17 @@ namespace Trancity
             return -1;
         }
 
-        private void HandleStopClick(Положение положение)
+        private static double StopPickDistance(Road road, double along, DoublePoint cursor)
+        {
+            var delta = cursor - road.НайтиКоординаты(along, 0);
+            double distance = delta.Modulus;
+            delta.Angle -= road.НайтиНаправление(along);
+            double halfWidth = Math.Abs(road.НайтиШирину(along)) * 0.5;
+            return Math.Abs(delta.x) <= 4 && Math.Abs(delta.y) <= Math.Max(4, halfWidth) + 1e-6
+                ? distance : double.PositiveInfinity;
+        }
+
+        private void HandleStopClick(Положение положение, DoublePoint cp)
         {
             // Режим привязки сплайнов: toggle сплайн под курсором у ВЫБРАННОЙ остановки.
             if (Stops_Multi_Spline_Box.Checked
@@ -2340,27 +2105,31 @@ namespace Trancity
                 return;
             }
 
-            // Обычный клик — просто выбрать остановку, ближайшую к курсору.
-            TrySelectStopAtCursor();
-        }
-
-        private void TrySelectStopAtCursor()
-        {
-            if (мир == null || мир.остановки == null || мир.остановки.Count == 0) return;
-
-            DoublePoint cp = cursor_pos;
-            double best = 20.0;   // порог в метрах
+            // Попадание по модели важнее близости к оси сплайна.
+            var hits = new List<int>();
+            double best = double.PositiveInfinity;
             int idx = -1;
 
             for (int i = 0; i < мир.остановки.Count; i++)
             {
                 Stop s = мир.остановки[i];
                 if (s == null || s.road == null) continue;
-                DoublePoint p = s.road.НайтиКоординаты(s.distance, 0.0);
-                double d = (p - cp).Modulus;
-                if (d < best) { best = d; idx = i; }
+                var bounds = s.bounding_sphere;
+                if (!s.serviceStop && s.HasEditorMesh && bounds != null &&
+                    (bounds.position.XZPoint - cp).Modulus <= bounds.radius &&
+                    s.HitFromAbove(cp, s.GetMatrix(0), bounds.position.y + bounds.radius + 1))
+                    hits.Add(i);
+
+                double distance = StopPickDistance(s.road, s.distance, cp);
+                if (distance < best) { best = distance; idx = i; }
             }
-            if (idx >= 0) Stops_Box.SelectedIndex = idx;
+            if (hits.Count > 0)
+            {
+                // Повторный щелчок позволяет выбрать даже полностью совпадающие модели.
+                int current = hits.IndexOf(Stops_Box.SelectedIndex);
+                idx = hits[(current + 1) % hits.Count];
+            }
+            if (idx >= 0 && idx < Stops_Box.Items.Count) Stops_Box.SelectedIndex = idx;
         }
 
         private void TrySelectSvetoforAtCursor()
@@ -2368,7 +2137,7 @@ namespace Trancity
             if (мир == null || мир.светофорныеСистемы == null) return;
 
             DoublePoint cp = cursor_pos;
-            double best = 20.0;
+            double best = 3.0;
             int sysIdx = -1, elemIdx = -1;
 
             for (int si = 0; si < мир.светофорныеСистемы.Length; si++)
@@ -2417,7 +2186,7 @@ namespace Trancity
             if (мир == null || мир.сигнальныеСистемы == null) return;
 
             DoublePoint cp = cursor_pos;
-            double best = 20.0;
+            double best = 3.0;
             int sysIdx = -1, elemIdx = -1;
 
             for (int si = 0; si < мир.сигнальныеСистемы.Length; si++)
@@ -2473,8 +2242,8 @@ namespace Trancity
             {
                         // Координаты курсора — тоже под буферизацией, чтобы не мерцало.
                         DoublePoint cp = cursor_pos;
-                        Cursor_x_Status.Text = "x: " + (cp.x / 1000.0).ToString("0.000") + " км";
-                        Cursor_y_Status.Text = "y: " + (cp.y / 1000.0).ToString("0.000") + " км";
+                        Cursor_x_Status.Text = "x: " + (cp.x / 1000.0).ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
+                        Cursor_y_Status.Text = "y: " + (cp.y / 1000.0).ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
                         Coord_x1_Status.Text = "";
 			        Coord_y1_Status.Text = "";
 			        Angle1_Status.Text = "";
@@ -2488,29 +2257,29 @@ namespace Trancity
 			        Wide1_Status.Text = "";
 			        Height0_Status.Text = "";
 			        Height1_Status.Text = "";
-			        Maschtab.Text = "масштаб: " + MyDirect3D.масштаб.ToString("0.0");
+			        Maschtab.Text = Localization.Ui("ScaleLabel", "Масштаб: ", "Zoom: ") + MyDirect3D.масштаб.ToString("0.0");
 			        if (строящаяся_дорога != null)
 			        {
                             double num = строящаяся_дорога.концы[0].x / 1000.0;
-                            Coord_x1_Status.Text = "x: " + num.ToString("0.000") + " км";
+                            Coord_x1_Status.Text = "x: " + num.ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
                             num = строящаяся_дорога.концы[0].y / 1000.0;
-                            Coord_y1_Status.Text = "y: " + num.ToString("0.000") + " км";
+                            Coord_y1_Status.Text = "y: " + num.ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
                             num = строящаяся_дорога.направления[0] * 180.0 / Math.PI;
                             Angle1_Status.Text = num.ToString("0.0") + "°";          // ★ десятые
                             num = строящаяся_дорога.концы[1].x / 1000.0;
-                            Coord_x2_Status.Text = "x: " + num.ToString("0.000") + " км";
+                            Coord_x2_Status.Text = "x: " + num.ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
                             num = строящаяся_дорога.концы[1].y / 1000.0;
-                            Coord_y2_Status.Text = "y: " + num.ToString("0.000") + " км";
+                            Coord_y2_Status.Text = "y: " + num.ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
                             num = строящаяся_дорога.направления[1] * 180.0 / Math.PI;
                             Angle2_Status.Text = num.ToString("0.0") + "°";          // ★ десятые
-                            Length_Status.Text = "l: " + строящаяся_дорога.Длина.ToString("0.0") + " м";
-                            Wide0_Status.Text = "w1: " + строящаяся_дорога.ширина[0].ToString("0.0") + " м";
-                            Wide1_Status.Text = "w2: " + строящаяся_дорога.ширина[1].ToString("0.0") + " м";
-                            Height0_Status.Text = "h1: " + строящаяся_дорога.высота[0].ToString("0.0") + " м";
-                            Height1_Status.Text = "h2: " + строящаяся_дорога.высота[1].ToString("0.0") + " м";
+                            Length_Status.Text = "l: " + строящаяся_дорога.Длина.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+                            Wide0_Status.Text = "w1: " + строящаяся_дорога.ширина[0].ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+                            Wide1_Status.Text = "w2: " + строящаяся_дорога.ширина[1].ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+                            Height0_Status.Text = "h1: " + строящаяся_дорога.высота[0].ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+                            Height1_Status.Text = "h2: " + строящаяся_дорога.высота[1].ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
                             if (строящаяся_дорога.кривая)
                             {
-                                Radius_Status.Text = "r: " + строящаяся_дорога.Радиус.ToString("0.0") + " м";
+                                Radius_Status.Text = "r: " + строящаяся_дорога.Радиус.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
                                 num = (строящаяся_дорога.структура.угол0 + строящаяся_дорога.структура.угол1) * 180.0 / Math.PI;
                                 Angle_Status.Text = num.ToString("0.0") + "°";       // ★ десятые (для кривой)
                             }
@@ -2518,66 +2287,66 @@ namespace Trancity
 			        else if (строящиеся_провода != null)
 			        {
 			        	double num = строящиеся_провода.концы[0].x / 1000.0;
-			        	Coord_x1_Status.Text = "x: " + num.ToString("0.000") + " км";
+			        	Coord_x1_Status.Text = "x: " + num.ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
 			        	num = строящиеся_провода.концы[0].y / 1000.0;
-			        	Coord_y1_Status.Text = "y: " + num.ToString("0.000") + " км";
-			        	num = строящиеся_провода.направление * 180.0 / Math.PI;
+			        	Coord_y1_Status.Text = "y: " + num.ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
+			        	num = строящиеся_провода.previewStart * 180.0 / Math.PI;
 			        	Angle1_Status.Text = num.ToString("0") + "°";
 			        	num = строящиеся_провода.концы[1].x / 1000.0;
-			        	Coord_x2_Status.Text = "x: " + num.ToString("0.000") + " км";
+			        	Coord_x2_Status.Text = "x: " + num.ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
 			        	num = строящиеся_провода.концы[1].y / 1000.0;
-			        	Coord_y2_Status.Text = "y: " + num.ToString("0.000") + " км";
-			        	num = (строящиеся_провода.направление + 2.0 * (строящиеся_провода.направления[1] - строящиеся_провода.направление)) * 180.0 / Math.PI;
+			        	Coord_y2_Status.Text = "y: " + num.ToString("0.000") + Localization.Ui("KmUnit", " км", " km");
+			        	num = строящиеся_провода.previewEnd * 180.0 / Math.PI;
 			        	Angle2_Status.Text = num.ToString("0") + "°";
 			        	DoublePoint doublePoint = строящиеся_провода.концы[1] - строящиеся_провода.концы[0];
-			        	Length_Status.Text = "l: " + doublePoint.Modulus.ToString("0.0") + " м";
-			        	Height0_Status.Text = "h1: " + строящиеся_провода.высота[0].ToString("0.0") + " м";
-			        	Height1_Status.Text = "h2: " + строящиеся_провода.высота[1].ToString("0.0") + " м";
-			        	Angle_Status.Text = (2.0 * (строящиеся_провода.направления[1] - строящиеся_провода.направление) * 180.0 / Math.PI).ToString("0") + "°";
+			        	Length_Status.Text = "l: " + doublePoint.Modulus.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+			        	Height0_Status.Text = "h1: " + строящиеся_провода.высота[0].ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+			        	Height1_Status.Text = "h2: " + строящиеся_провода.высота[1].ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+			        	Angle_Status.Text = (WrapAngle(строящиеся_провода.previewEnd - строящиеся_провода.previewStart) * 180.0 / Math.PI).ToString("0") + "°";
 			        }
                     else if (Stops_Button.Pushed)
                     {
                         double num = 11.0;
                         if (строящаяся_остановка != null)
                         {
-                            Length_Status.Text = "d: " + строящаяся_остановка.distance.ToString("0.0") + " м";
+                            Length_Status.Text = "d: " + строящаяся_остановка.distance.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
                             num = строящаяся_остановка.distance;
                         }
                         else if (Stops_Box.SelectedIndex >= 0
                                  && Stops_Box.SelectedIndex < мир.остановки.Count)
                         {
-                            Length_Status.Text = "d: " + мир.остановки[Stops_Box.SelectedIndex].distance.ToString("0.0") + " м";
+                            Length_Status.Text = "d: " + мир.остановки[Stops_Box.SelectedIndex].distance.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
                             num = мир.остановки[Stops_Box.SelectedIndex].distance;
                         }
-                        if (num < 10.0) Radius_Status.Text = "critical d!";
+                        if (num < 10.0) Radius_Status.Text = Localization.Ui("CriticalDistance", "Малая длина!", "Too short!");
                     }
                     else if (строящийся_светофор != null)
 			        {
-			        	Length_Status.Text = "d: " + строящийся_светофор.положение.расстояние.ToString("0.0") + " м";
-			        	Wide0_Status.Text = "offset:";
-			        	Wide1_Status.Text = строящийся_светофор.положение.отклонение.ToString("0.0") + " м";
-			        	Height0_Status.Text = "h: " + строящийся_светофор.положение.высота.ToString("0.0") + " м";
+			        	Length_Status.Text = "d: " + строящийся_светофор.положение.расстояние.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+			        	Wide0_Status.Text = Localization.Ui("OffsetLabel", "Смещение:", "Offset:");
+			        	Wide1_Status.Text = строящийся_светофор.положение.отклонение.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+			        	Height0_Status.Text = "h: " + строящийся_светофор.положение.высота.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
 			        }
 			        else if (строящийся_светофорный_сигнал != null)
 			        {
-			        	Length_Status.Text = "d: " + строящийся_светофорный_сигнал.расстояние.ToString("0.0") + " м";
+			        	Length_Status.Text = "d: " + строящийся_светофорный_сигнал.расстояние.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
 			        }
 			        else if (строящийся_сигнал_сигнальной_системы != null)
 			        {
-			        	Length_Status.Text = "d: " + строящийся_сигнал_сигнальной_системы.положение.расстояние.ToString("0.0") + " м";
-			        	Wide0_Status.Text = "offset:";
-			        	Wide1_Status.Text = строящийся_сигнал_сигнальной_системы.положение.отклонение.ToString("0.0") + " м";
-			        	Height0_Status.Text = "h: " + строящийся_сигнал_сигнальной_системы.положение.высота.ToString("0.0") + " м";
+			        	Length_Status.Text = "d: " + строящийся_сигнал_сигнальной_системы.положение.расстояние.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+			        	Wide0_Status.Text = Localization.Ui("OffsetLabel", "Смещение:", "Offset:");
+			        	Wide1_Status.Text = строящийся_сигнал_сигнальной_системы.положение.отклонение.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
+			        	Height0_Status.Text = "h: " + строящийся_сигнал_сигнальной_системы.положение.высота.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
 			        }
 			        else if (строящийся_элемент_сигнальной_системы != null)
 			        {
-			        	Length_Status.Text = "d: " + строящийся_элемент_сигнальной_системы.расстояние.ToString("0.0") + " м";
+			        	Length_Status.Text = "d: " + строящийся_элемент_сигнальной_системы.расстояние.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
 			        }
 			        else if (строящийся_объект != null)
 			        {
-			        	Radius_Status.Text = "angle:";
+			        	Radius_Status.Text = Localization.Ui("WireAngle", "Угол:", "Angle:");
 			        	Angle_Status.Text = (строящийся_объект.angle0 * 180.0 / Math.PI).ToString("0") + "°";
-			        	Height0_Status.Text = "h: " + строящийся_объект.height0.ToString("0.0") + " м";
+			        	Height0_Status.Text = "h: " + строящийся_объект.height0.ToString("0.0") + Localization.Ui("MeterUnit", " м", " m");
 			        }
             }
             catch (ObjectDisposedException) { }

@@ -1,4 +1,4 @@
-using Common;
+﻿using Common;
 using Engine;
 using SlimDX;
 using System;
@@ -147,7 +147,7 @@ namespace Trancity
 
 			public Matrix GetMatrix(int index)
 			{
-				Matrix matrix = (левое ? (Matrix.RotationZ((float)(пройденноеРасстояние / радиус)) * Matrix.RotationY(0f - (float)поворот) * Matrix.RotationZ((float)базовоеНаправление.y) * Matrix.RotationY(0f - (float)(базовоеНаправление.x + Math.PI))) : (Matrix.RotationZ(0f - (float)(пройденноеРасстояние / радиус)) * Matrix.RotationY(0f - (float)поворот) * Matrix.RotationZ((float)базовоеНаправление.y) * Matrix.RotationY(0f - (float)базовоеНаправление.x)));
+				Matrix matrix = (левое ? (Matrix.RotationZ((float)(GameSettings.StaticDetails ? 0 : пройденноеРасстояние / радиус)) * Matrix.RotationY(0f - (float)(GameSettings.StaticDetails ? 0 : поворот)) * Matrix.RotationZ((float)базовоеНаправление.y) * Matrix.RotationY(0f - (float)(базовоеНаправление.x + Math.PI))) : (Matrix.RotationZ(0f - (float)(GameSettings.StaticDetails ? 0 : пройденноеРасстояние / радиус)) * Matrix.RotationY(0f - (float)(GameSettings.StaticDetails ? 0 : поворот)) * Matrix.RotationZ((float)базовоеНаправление.y) * Matrix.RotationY(0f - (float)базовоеНаправление.x)));
 				return matrix * Matrix.Translation((float)координаты.x, (float)координаты.y, (float)координаты.z);
 			}
 		}
@@ -167,7 +167,7 @@ namespace Trancity
 
         public partial class ОбычныйТроллейбус : Троллейбус, IОбъектПривязки3D, IVector
 		{
-            private int _wireLostFrames = 0;
+
 
             private int _mvWinTick = 0, _mvLines = 0;
             private Road _mvRoad = null;
@@ -633,8 +633,8 @@ namespace Trancity
 				{
 					string[] extraMeshDirs = new string[2]
 					{
-						Application.StartupPath + "\\Cities\\" + Path.GetFileNameWithoutExtension(мир.filename) + "\\" + парк.название + "\\",
-						Application.StartupPath + "\\Cities\\" + Path.GetFileNameWithoutExtension(мир.filename) + "\\"
+						CityPackage.CityDir(мир.filename) + "\\" + парк.название + "\\",
+						CityPackage.CityDir(мир.filename) + "\\"
 					};
 					кузов.extraMeshDirs = extraMeshDirs;
 					array = хвосты;
@@ -771,22 +771,22 @@ namespace Trancity
                 double dy = position.y - MyDirect3D.Camera_Position.z;
                 double dist = Math.Sqrt(dx * dx + dy * dy);
 
-                // ★ Если объект дальше 500 метров и LOD включен — рисуем только кузов
-                if (GameSettings.UseLOD && dist > 500.0)
-                {
-                    if (MyDirect3D.SphereInFrustum(кузов.bounding_sphere))
-                    {
-                        кузов.Render(); // Только корпус
-                    }
-                    return;
-                }
+                // Матрицы деталей вычисляются при постановке в очередь отрисовки.
+                bool details = GameSettings.ShowDetails(dist);
+                bool previousMode = GameSettings.StaticDetails;
+                GameSettings.StaticDetails = dist > 500.0;
+                try { RenderVehicle(details); }
+                finally { GameSettings.StaticDetails = previousMode; }
+            }
 
+            private void RenderVehicle(bool details)
+            {
                 bool flag = false;
-				int num = 2;
+
 				if (MyDirect3D.SphereInFrustum(кузов.bounding_sphere))
 				{
 					flag = true;
-					num = Math.Min(кузов.bounding_sphere.LODnum, num);
+
 					кузов.Render();
 				}
 				Хвост[] array = хвосты;
@@ -795,18 +795,18 @@ namespace Trancity
 					if (MyDirect3D.SphereInFrustum(хвост.bounding_sphere))
 					{
 						flag = true;
-						num = Math.Min(хвост.bounding_sphere.LODnum, num);
+
 						хвост.Render();
 					}
 				}
-                // ★ Штанги рисуем всегда, когда кузов в кадре — это силуэт.
-                if (flag && штанги != null)
+                // Штанги следуют той же дальности детализации, что и колёса.
+                if (flag && details && штанги != null)
                 {
                     for (int i = 0; i < штанги.Length; i++)
                         штанги[i].Render();
                 }
 
-                if (!flag || num > 0)
+                if (!flag || !details)
 				{
 					return;
 				}
@@ -829,32 +829,9 @@ namespace Trancity
 				{
 					двери[i].Render();
 				}
-				Дополнение[] array4 = дополнения;
-				foreach (Дополнение дополнение in array4)
+				foreach (Дополнение дополнение in дополнения)
 				{
-					if (дополнение.тип == Тип_дополнения.фары && включены_фары)
-					{
-						дополнение.Render();
-					}
-					if (времяПоворотников < времяПоворотниковВыкл)
-					{
-						if (дополнение.тип == Тип_дополнения.влево && (base.указатель_поворота < 0 || base.аварийная_сигнализация))
-						{
-							дополнение.Render();
-						}
-						if (дополнение.тип == Тип_дополнения.вправо && (base.указатель_поворота > 0 || base.аварийная_сигнализация))
-						{
-							дополнение.Render();
-						}
-					}
-					if (дополнение.тип == Тип_дополнения.тормоз && система_управления.ход_или_тормоз < 0)
-					{
-						дополнение.Render();
-					}
-					if (дополнение.тип == Тип_дополнения.назад && система_управления.направление < 0)
-					{
-						дополнение.Render();
-					}
+					if (СветВключен(дополнение.тип)) дополнение.Render();
 				}
 				if (наряд != null)
 				{
@@ -935,7 +912,7 @@ namespace Trancity
 			{
                 // ★ Frustum cull: если троллейбус стоит и вне кадра — пропускаем
                 //   тяжёлое обновление рельсов/тележек/дверей.
-                if (Math.Abs(скорость) < 0.01
+                if (!управление.автоматическое && Math.Abs(скорость) < 0.01
                     && MyDirect3D.device != null
                     && кузов.bounding_sphere != null
                     && !MyDirect3D.SphereInFrustum(кузов.bounding_sphere))
@@ -1073,6 +1050,12 @@ namespace Trancity
 				}
 				double num6 = скорость;
 				скорость += ускорение * World.прошлоВремени;
+                if (управление.автоматическое && скорость > _wireLimit)
+                {
+                    // На спуске компенсируем разгон, при смене ограничения тормозим плавно.
+                    скорость = Math.Min(скорость, Math.Max(_wireLimit, num6 - 1.6 * World.прошлоВремени));
+                    скорость = Math.Min(скорость, 57.0 / 3.6);
+                }
 				if (ускорение * скорость < 0.0 && скорость * num6 < 0.0)
 				{
 					скорость = 0.0;
@@ -1120,7 +1103,10 @@ namespace Trancity
 					double3DPoint.y = road.НайтиВысоту(distance + модель.колёсныеПары[0].pos.x);
 					rot = (double3DPoint - pos).Angle;
 				}
-				кузов.координаты = pos;
+				// При расчёте сочленений переменная road может перейти на предыдущий сплайн.
+				// Для повторной привязки передних колёс нужен исходный участок головной секции.
+				Road headRoad = road;
+                кузов.координаты = pos;
 				кузов.направление = rot;
 				for (int i = 0; i < хвосты.Length; i++)
 				{
@@ -1143,7 +1129,21 @@ namespace Trancity
 					хвосты[i].направление = (pos - хвосты[i].координаты).Angle;
 				}
 				ОбновитьКолёсаШтангиРуль();
-				ОбновитьПоложение(world);
+				// При повторном размещении нельзя ждать 10 кадров до перепривязки.
+                _framesSinceRelocate = 30;
+                _wireFork = _wireExit = null;
+                // После перестановки прежнее положение головок относится к другой КС.
+                if (управление.автоматическое && штанги != null)
+                    foreach (var pole in штанги)
+                    {
+                        pole.Провод = null;
+                        pole.направление = pole.базовоеНаправление;
+
+                    }
+                _следующаяДорога = headRoad;
+                if (положение.Дорога != null) положение.Дорога.objects.Remove(this);
+                положение = default(Положение);
+                ОбновитьПоложение(world);
 			}
 
 			private void ОбновитьКолёсаШтангиРуль()
@@ -1204,14 +1204,10 @@ namespace Trancity
             public void ОбновитьПоложение(World мир)
             {
                 Double3DPoint pos = (_колёса[0].координаты + _колёса[1].координаты) / 2.0;
-                if (double.IsNaN(pos.x) || double.IsNaN(pos.y) || double.IsNaN(pos.z) ||
-                    double.IsInfinity(pos.x) || double.IsInfinity(pos.y) || double.IsInfinity(pos.z))
-                    return;
-
-                ЛогСъезда(мир, "axle");
+                if (ЕстьNaN(pos)) return;
                 DoublePoint posXZ = pos.XZPoint;
 
-                // 1) Своя дорога — только если она НЕ трамвайный путь.
+                // 1) Своя дорога — держимся, пока внутри.
                 if (положение.Дорога != null && !(положение.Дорога is Рельс))
                 {
                     Положение p = мир.Найти_положение(pos, положение.Дорога);
@@ -1223,7 +1219,7 @@ namespace Trancity
                     }
                 }
 
-                // 2) Следующая дорога — тоже только если не рельс.
+                // 2) Следующая по маршруту.
                 if (_следующаяДорога != null && !(_следующаяДорога is Рельс))
                 {
                     Положение p = мир.Найти_положение(pos, _следующаяДорога);
@@ -1238,39 +1234,48 @@ namespace Trancity
                     }
                 }
 
-                // 3) Полный скан — с фильтром Рельс.
+                // 3) Полный скан. ★ Приоритет — дороге ИЗ МАРШРУТА, ближайшей
+                //    впереди по рейс_index. Иначе ПС садится на совпадающий
+                //    «двойник» (обратное направление / разметка) и dStop скачет.
                 _framesSinceRelocate++;
-                if (_framesSinceRelocate < 30) return;
+                if (_framesSinceRelocate < 10) return;
                 _framesSinceRelocate = 0;
 
-                if (положение.Дорога != null)
-                    положение.Дорога.objects.Remove(this);
+                if (положение.Дорога != null) положение.Дорога.objects.Remove(this);
 
+                int n = (рейс != null && рейс.pathes != null) ? рейс.pathes.Length : 0;
                 Положение best = default(Положение);
-                double bestDist = double.MaxValue;
+                double bestScore = double.MaxValue;
                 double myAngle = direction;
 
                 foreach (Road r in мир.Дороги)
                 {
-                    if (r is Рельс) continue;                      // ★ ключевое
+                    if (r == null || r is Рельс) continue;
                     Положение p = мир.Найти_положение(pos, r);
                     if (p.Дорога == null) continue;
-
                     double roadAngle = r.НайтиНаправление(p.расстояние);
-                    double diff = Math.Abs(new DoublePoint(roadAngle - myAngle).Angle);
-                    if (diff > Math.PI * 0.6) continue;
+                    if (Math.Abs(НормУгл(roadAngle - myAngle)) > Math.PI * 0.5) continue;
 
-                    double d = (r.НайтиКоординаты(p.расстояние, p.отклонение) - posXZ).Modulus;
-                    if (d < bestDist) { bestDist = d; best = p; }
+                    int idx = -1;
+                    for (int i = 0; i < n; i++) if (рейс.pathes[i] == r) { idx = i; break; }
+
+                    double penalty;
+                    if (idx < 0) penalty = 1000.0;                 // не наш маршрут — почти запрет
+                    else
+                    {
+                        int d = idx - рейс_index;
+                        if (d < 0) d += n;
+                        penalty = d * 2.0;                          // впереди по маршруту — дешевле
+                    }
+                    double score = penalty + Math.Abs(p.отклонение);
+                    if (score < bestScore) { bestScore = score; best = p; }
                 }
 
                 if (best.Дорога == null)
                 {
-                    Положение p = мир.Найти_ближайшее_положение(posXZ);
-                    if (p.Дорога != null && !(p.Дорога is Рельс))
-                        best = p;
+                    Положение p = мир.Найти_ближайшее_положение(posXZ, мир.Дороги);
+                    if (p.Дорога != null && !(p.Дорога is Рельс)) best = p;
                 }
-
                 if (best.Дорога != null)
                 {
                     положение = best;
@@ -1467,6 +1472,46 @@ namespace Trancity
                     array4[j / 2] = Math.Max(array4[j / 2], _колёса[j].радиус + h);
                 }
 
+                // Если задняя ось сорвалась с края настила, ищем опору к середине дороги.
+                for (int j = 4; j < _колёса.Length; j += 2)
+                {
+                    double previousY = (_колёса[j - 2].координаты.y + _колёса[j - 1].координаты.y) * 0.5;
+                    if (Math.Min(_колёса[j].координаты.y, _колёса[j + 1].координаты.y) >= previousY - 1.5) continue;
+                    var support = _колёса[j - 2].текущееПоложение;
+                    if (support.Дорога == null) support = _колёса[j - 1].текущееПоложение;
+                    if (support.Дорога == null) continue;
+                    double bearing = support.Дорога.НайтиНаправление(support.расстояние);
+                    for (int n = 0; n <= 24; n++)
+                    {
+                        double shift = (n % 2 == 0 ? 1 : -1) * ((n + 1) / 2) * 0.25;
+                        var left = _колёса[j].координаты;
+                        var right = _колёса[j + 1].координаты;
+                        left.x -= shift * Math.Sin(bearing);
+                        right.x -= shift * Math.Sin(bearing);
+                        left.z += shift * Math.Cos(bearing);
+                        right.z += shift * Math.Cos(bearing);
+                        left.y = right.y = previousY - _колёса[j].радиус;
+                        Road deck = support.Дорога;
+                        var a = мир.Найти_положение(left, deck);
+                        if (a.Дорога == null && deck.предыдущиеДороги != null)
+                            foreach (Road prev in deck.предыдущиеДороги)
+                            {
+                                if (prev == null || prev is Рельс) continue;
+                                a = мир.Найти_положение(left, prev);
+                                if (a.Дорога != null) break;
+                            }
+                        if (a.Дорога == null) continue;
+                        var b = мир.Найти_положение(right, a.Дорога);
+
+                        if (a.Дорога == null || b.Дорога == null || Math.Abs(a.высота) > 1.4 || Math.Abs(b.высота) > 1.4) continue;
+                        left.y = right.y = previousY - (a.высота + b.высота) * 0.5;
+                        _колёса[j].координаты = left;
+                        _колёса[j + 1].координаты = right;
+                        _колёса[j].текущееПоложение = a;
+                        _колёса[j + 1].текущееПоложение = b;
+                        break;
+                    }
+                }
                 ЛогСъезда(мир, "wheel");
 
                 Double3DPoint[] array6 = new Double3DPoint[1 + хвосты.Length];
@@ -1621,11 +1666,11 @@ namespace Trancity
 		{
 			private string _file = "";
             public Троллейбус владелец;
-            public double желаемый_поворот = 0.0;   // рад, >0 — влево, <0 — вправо
+
             private Контактный_провод _fпровод;
             // ★ Сколько кадров подряд провод не находится. Используется, чтобы
             //   не ронять штангу из-за единичного «мигания» на пересечении КС.
-            public int _wire_lost_frames = 0;
+
             public double базовоеНаправление;
 
 			public double длина = 6.066;
@@ -1744,11 +1789,21 @@ namespace Trancity
             public Matrix GetMatrix(int index)
 			{
                 
-                return Matrix.RotationZ((float)угол) * Matrix.RotationY((float)(базовоеНаправление - направление)) * Matrix.RotationZ((float)направлениеY) * Matrix.RotationY(0f - (float)базовоеНаправление) * Matrix.Translation((float)основание.x, (float)основание.y, (float)основание.z);
+                return Matrix.RotationZ((float)(GameSettings.StaticDetails ? уголMin : угол)) * Matrix.RotationY(GameSettings.StaticDetails ? 0f : (float)(базовоеНаправление - направление)) * Matrix.RotationZ((float)направлениеY) * Matrix.RotationY(0f - (float)базовоеНаправление) * Matrix.Translation((float)основание.x, (float)основание.y, (float)основание.z);
 			}
 
 			public void НайтиПровод(Контактный_провод[] контактныеПровода)
-			{
+            {
+                var wire = НайтиКонтакт(контактныеПровода, _основаниеXZ, базовоеНаправление, position);
+                if (wire != null) Провод = wire;
+            }
+
+            // Поиск вызывается и для пробных положений при возврате на дорогу.
+            // Используем переданные основание и головку штанги. Присваивание свойства Провод
+            // меняет список объектов КС, поэтому здесь только возвращаем найденный провод.
+            internal Контактный_провод НайтиКонтакт(Контактный_провод[] контактныеПровода, DoublePoint _основаниеXZ, double baseAngle, DoublePoint head)
+            {
+                Контактный_провод found = null;
 				double num = 1000.0;
 				DoublePoint основаниеXZ = _основаниеXZ;
 				foreach (Контактный_провод контактный_провод in контактныеПровода)
@@ -1763,7 +1818,8 @@ namespace Trancity
 					основаниеXZ.Angle -= контактный_провод.направление;
                     // ★ Уже ищем — штанга не должна цеплять провод через 2 полосы.
                     //   1.0 длины штанги — это ~6 м, реально разумный радиус.
-                    double searchRadius = длина * 1.5;
+                    double searchRadius = владелец is ОбычныйТроллейбус bot && bot.управление.автоматическое
+                        ? длина : длина * 1.5;
                     if (!(Math.Abs(основаниеXZ.y) <= searchRadius))
                     {
                         continue;
@@ -1775,11 +1831,11 @@ namespace Trancity
 					{
 						DoublePoint doublePoint = контактный_провод.начало + new DoublePoint(контактный_провод.направление) * (основаниеXZ.x + num2);
 						DoublePoint doublePoint2 = doublePoint - _основаниеXZ;
-						doublePoint2.Angle -= базовоеНаправление;
-						if (Math.Abs(doublePoint2.Angle) <= Math.PI / 3.0 && (doublePoint - position).Modulus < num) //угол захвата кс
+						doublePoint2.Angle -= baseAngle;
+						if (Math.Abs(doublePoint2.Angle) <= Math.PI / 3.0 && (doublePoint - head).Modulus < num) //угол захвата кс
 						{
-							Провод = контактный_провод;
-							num = (doublePoint - position).Modulus;
+							found = контактный_провод;
+							num = (doublePoint - head).Modulus;
 							continue;
 						}
 					}
@@ -1787,15 +1843,16 @@ namespace Trancity
 					{
 						DoublePoint doublePoint3 = контактный_провод.начало + new DoublePoint(контактный_провод.направление) * (основаниеXZ.x - num2);
 						DoublePoint doublePoint4 = doublePoint3 - _основаниеXZ;
-						doublePoint4.Angle -= базовоеНаправление;
-						if (Math.Abs(doublePoint4.Angle) <= Math.PI / 3.0 && (doublePoint3 - position).Modulus < num) //угол захвата кс
+						doublePoint4.Angle -= baseAngle;
+						if (Math.Abs(doublePoint4.Angle) <= Math.PI / 3.0 && (doublePoint3 - head).Modulus < num) //угол захвата кс
                         {
-							Провод = контактный_провод;
-							num = (doublePoint3 - position).Modulus;
+							found = контактный_провод;
+							num = (doublePoint3 - head).Modulus;
 						}
 					}
 				}
-			}
+                return found;
+            }
 
             public void Обновить(bool включенТэд)
             {
@@ -1865,6 +1922,7 @@ namespace Trancity
 
                 if (поднимается)
                 {
+                    if (Провод != null && угол > уголNormal) угол = уголNormal;
                     if (угол < уголNormal || Провод == null)
                     {
                         if (угол < уголNormal) скоростьПодъёма = num;
@@ -1918,59 +1976,17 @@ namespace Trancity
                         направление = базовоеНаправление;
 
                     // ═══════════════════════════════════════════════════════════════
-                    //  Переключение на стыке проводов.
-                    //  ★ Никаких порогов по углу и никакого «поиска обхода» — только
-                    //    направление маршрута. Если маршрут не задан (null _желаемыйКурсКС),
-                    //    штанга просто продолжает текущий провод.
-                    // ═══════════════════════════════════════════════════════════════
+                    // На разветвлении бот выбирает выход по трассе рейса.
                     if (num6 >= Провод.длина)
                     {
                         if (Провод.следующие_провода != null && Провод.следующие_провода.Length > 1)
                         {
                             Контактный_провод best = null;
-
-                            // ★ Приоритет 1: AI задал курс маршрута (желаемый_поворот != NaN).
-                            //   Ищем ветку, направление движения по которой ближе всего к курсу.
-                            if (!double.IsNaN(желаемый_поворот))
-                            {
-                                DoublePoint curEnd = Провод.начало
-                                    + new DoublePoint(Провод.направление).Multyply(Провод.длина);
-
-                                double bestScore = double.MaxValue;
-                                for (int pi = 0; pi < Провод.следующие_провода.Length; pi++)
-                                {
-                                    Контактный_провод next = Провод.следующие_провода[pi];
-                                    if (next == null) continue;
-
-                                    double dStart = (next.начало - curEnd).Modulus;
-                                    double dEnd = (next.конец - curEnd).Modulus;
-                                    double travelDir = (dStart <= dEnd)
-                                        ? next.направление
-                                        : next.направление + Math.PI;
-
-                                    double d = Math.Abs(new DoublePoint(travelDir - желаемый_поворот).Angle);
-                                    if (d < bestScore) { bestScore = d; best = next; }
-                                }
-                            }
-
-                            // ★ Приоритет 2 (классика Трансити): стрелка КС по ТЭД.
-                            //   Под током (М, Х1..Х3) → [0] — прямая ветка.
-                            //   На выбеге / тормозе (0, Т1..Т4) → [last] — ветка направо.
-                            //   Это тот самый алгоритм, что и был раньше — без него штанга
-                            //   игнорирует ход и всегда идёт «по прямой».
+                            if (владелец is ОбычныйТроллейбус vehicle && vehicle.управление.автоматическое)
+                                best = vehicle.ВыбратьВеткуКС(Провод);
+                            // У водителя выбор по-прежнему определяется тягой.
                             if (best == null)
-                            {
-                                best = Провод.следующие_провода[
-                                    включенТэд ? 0 : Провод.следующие_провода.Length - 1];
-                            }
-                            // ★ Логируем только смену на КОРОТКИЙ провод — это признак стрелки КС.
-                            //   Длинные провода — обычные участки, их смена не интересна. 
-                          //  if (Провод != null && Провод.длина < 20.0)
-                          //  {
-                          //      Logger.Log("Trol.Wire", "стрелка: len=" + Провод.длина.ToString("0.0")
-                          //          + " след=" + Провод.следующие_провода.Length);
-                          //  }
-
+                                best = Провод.следующие_провода[включенТэд ? 0 : Провод.следующие_провода.Length - 1];
                             Провод = best;
                         }
                         else if (Провод.следующие_провода != null && Провод.следующие_провода.Length == 1)
@@ -2031,7 +2047,7 @@ namespace Trancity
 
 			public Matrix GetMatrix(int index)
 			{
-				Matrix matrix = Matrix.RotationY((float)поворот * 16f) * Matrix.RotationZ((float)angle);
+				Matrix matrix = Matrix.RotationY(GameSettings.StaticDetails ? 0f : (float)поворот * 16f) * Matrix.RotationZ((float)angle);
 				Matrix matrix2 = Matrix.Translation((float)point.x, (float)point.y, (float)point.z);
 				return matrix * matrix2 * obj.last_matrix;
 			}
@@ -2040,14 +2056,6 @@ namespace Trancity
 		private Колесо[] _колёса;
 
         public double поворотРуля; //руль 
-
-        /// <summary>
-        /// Желаемый курс КС в мировых координатах: куда должна идти штанга на
-        /// ближайшей развилке. Ставит АвтоматическиУправлять по следующей дороге
-        /// маршрута. double.NaN — «курс не задан, штанга продолжает текущий провод».
-        /// </summary>
-        public double _желаемыйКурсКС = double.NaN;
-
 
         //   private double _поворотРуля;
         //   public double поворотРуля

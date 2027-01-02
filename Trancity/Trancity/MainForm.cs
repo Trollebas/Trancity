@@ -1,4 +1,4 @@
-using Common;
+﻿using Common;
 using Engine;
 using Engine.Controls;
 using Engine.Sound;
@@ -17,6 +17,52 @@ using System.Windows.Forms;
 
 namespace Trancity
 {
+    // При открытии ZIP Проводник может извлечь только EXE. До проверки
+    // не загружаем MainForm, её базовый класс и игровые библиотеки.
+    internal static class StartupGuard
+    {
+        internal static string ArchiveName(string directory, string temp)
+        {
+            string root = temp.TrimEnd('\\', '/') + "\\";
+            bool temporary = directory.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+            for (string cur = directory; !string.IsNullOrEmpty(cur); cur = Path.GetDirectoryName(cur))
+            {
+                string name = Path.GetFileName(cur);
+                const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+                if (Regex.IsMatch(name, @"^rar\$(ex|di|dr|tmp|s)[a-z]*\d+(\.\d+)?$", options))
+                    return "WinRAR";
+                if (Regex.IsMatch(name, @"^7z[0-9a-z]{4,12}\.tmp$", options) ||
+                    (temporary && Regex.IsMatch(name, @"^7z[0-9a-z]{4,8}$", options)))
+                    return "7-Zip";
+                if (temporary && Regex.IsMatch(name,
+                    @"^(?:(?:Temp\d+|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})_.+\.zip(?:\.[0-9a-z]+)?|.+\.zip)$", options))
+                    return "ZIP";
+            }
+            return null;
+        }
+
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            string archive = ArchiveName(Application.StartupPath, Path.GetTempPath());
+            if (archive == null)
+            {
+                StartGame(args);
+                return;
+            }
+            string lang = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+            bool russian = lang == "ru" || lang == "uk" || lang == "be";
+            string message = russian
+                ? "Запуск из архива ({0}) невозможен.\n\nРаспакуйте весь архив в отдельную папку и запустите Trancity.exe из неё.\n\n{1}"
+                : "Cannot run Trancity from an archive ({0}).\n\nExtract the entire archive to a separate folder and run Trancity.exe from there.\n\n{1}";
+            MessageBox.Show(string.Format(message, archive, Application.ExecutablePath),
+                "Trancity", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void StartGame(string[] args) { MainForm.RunGame(args); }
+    }
+
     public class MainForm : RenderForm
     {
         public struct НастройкиЗапуска
@@ -30,6 +76,7 @@ namespace Trancity
             public double качествоРельсов;
             public НастройкиЗапускаИгрока[] игроки;
             public string cityFilename;
+            internal string localCityFilename;
             public bool стрелкиНаоборот;
             public bool noSound;
             public int soundVolume;
@@ -51,6 +98,7 @@ namespace Trancity
         {
             public string имя;
             public Guid inputGuid;
+            public int bindingIndex;
             public string подвижнойСостав;
             public int маршрут;
             public int наряд;
@@ -68,6 +116,7 @@ namespace Trancity
         public Game _игра;
 
         public НастройкиЗапуска настройки;
+        private bool _editorPreview;
 
         // ★ Экспериментальный многопоточный рендер.
         //   Основная логика — в MainThread, D3D-вызовы — в RenderThread.
@@ -78,20 +127,16 @@ namespace Trancity
         public static bool in_editor;
         public static NetGame Net = null;
         public static DateTime last_restore_time = DateTime.MinValue;
-        private const int WM_SYSCOMMAND = 0x0112;
-        private const int SC_MINIMIZE = 0xF020;
-        private const int WM_ACTIVATEAPP = 0x001C;
-        private const int SIZE_MINIMIZED = 1;
         private const int GWL_EXSTYLE = -20;
         private const int WS_EX_APPWINDOW = 0x00040000;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
         private const int WM_CLOSE = 0x0010;
-        private const int WM_SIZE = 0x0005;
         public static MainForm instance;
 
         public MainForm()
         {
             InitializeComponent();
+            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             instance = this;
             this.BackColor = Color.Black;
         }
@@ -105,28 +150,39 @@ namespace Trancity
         {
         }
 
-        private bool _wasMinimizedLastTick = false;
+        private volatile bool minimized;
+        private bool backgroundPaused;
+        private XA2SoundDevice pausedAudio;
 
-        /// <summary>
-        /// Вызывать каждый кадр из игрового цикла. Сам определяет момент
-        /// сворачивания/разворота и переключает swap chain.
-        /// </summary>
-        public void TickWindowState()
+        internal bool PauseInBackground(World world, bool suspended)
         {
-            bool minimized = (WindowState == FormWindowState.Minimized) || !Visible;
+            bool pause = Net == null && (minimized || suspended);
+            if (pause || backgroundPaused)
+            {
+                // На первом кадре после возврата не учитывать время вне игры.
+                world.системноеВремя = 0;
+                World.прошлоВремени = 0;
+            }
+            if (pause == backgroundPaused) return pause;
 
-            if (minimized && !_wasMinimizedLastTick)
+            if (pause)
             {
-                MyDirect3D.OnWindowMinimized();
+                pausedAudio = MyXAudio2.Device as XA2SoundDevice;
+                pausedAudio?.RawDevice.StopEngine();
             }
-            else if (!minimized && _wasMinimizedLastTick)
+            else
             {
-                MyDirect3D.OnWindowRestored();
-                last_restore_time = DateTime.Now;
-                Game._deviceLostFailCount = 0;
+                if (pausedAudio != null && pausedAudio == MyXAudio2.Device)
+                    pausedAudio.RawDevice.StartEngine();
+                pausedAudio = null;
             }
-            _wasMinimizedLastTick = minimized;
+            backgroundPaused = pause;
+            Logger.Log("Background", (pause ? "Paused" : "Resumed") + " time=" + world.time);
+            return pause;
         }
+
+        private bool RenderingSuspended => !Visible || WindowState == FormWindowState.Minimized ||
+            (!MyDirect3D.windowed && !ContainsFocus);
 
         private void InitializeComponent()
         {
@@ -209,43 +265,7 @@ namespace Trancity
         // -------------------------------------
 
 
-        // WinRAR: Rar$EXa13656.7887, Rar$DIa23772.42322, Rar$DRa..., Rar$TMP..., Rar$S...
-        // 7-Zip:  7zO4A2B1C.tmp, 7zXXXXXXX, 7zABCDEFG.tmp
-        private static readonly Regex _archiveDirRegex = new Regex(
-            @"^(rar\$(exa|dia|dra|tmp|s)\d+\.\d+ | 7z[0-9a-z]{4,8}(\.tmp)?)$".Replace(" ", ""),
-            RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        /// <summary>
-        /// Определяет, запущена ли игра из временной папки архиватора.
-        /// Возвращает имя архиватора ("WinRAR", "7-Zip") или null.
-        /// </summary>
-        private static bool IsRunningFromArchive(out string archiver)
-        {
-            archiver = null;
-            // Сначала убеждаемся, что exe вообще лежит ПОД TEMP/TMP (на любом уровне вложенности).
-            string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
-            if (string.IsNullOrEmpty(exeDir)) return false;
 
-            // Смотрим и саму папку с exe, и несколько предков — WinRAR иногда
-            // кладёт exe внутрь подпапки игры.
-            string cur = exeDir;
-            for (int depth = 0; depth < 4 && !string.IsNullOrEmpty(cur); depth++)
-            {
-                string dirName = Path.GetFileName(cur);
-                if (_archiveDirRegex.IsMatch(dirName))
-                {
-                    archiver = dirName.StartsWith("Rar$", StringComparison.OrdinalIgnoreCase)
-                               ? "WinRAR"
-                               : "7-Zip";
-                    return true;
-                }
-
-                string parent = Path.GetDirectoryName(cur);
-                if (string.IsNullOrEmpty(parent) || parent == cur) break;
-                cur = parent;
-            }
-
-            return false;
-        }
 
 
 
@@ -283,33 +303,18 @@ namespace Trancity
             return false;
         }
 
-        [STAThread]
-        private static void Main(string[] args)
+        internal static void RunGame(string[] args)
         {
+            Stopwatch menuTimer = Stopwatch.StartNew();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(defaultValue: false);
 
-            if (IsRunningFromArchive(out string archiver))
-            {
-                MessageBox.Show(
-                    $"Похоже, игра запущена прямо из архива ({archiver}).\n\n" +
-                    $"Текущий путь:\n{Application.ExecutablePath}\n\n" +
-                    $"Распакуйте архив в удобную папку (например, D:\\Games\\Trancity)\n" +
-                    $"и запустите игру оттуда. Игра будет закрыта.",
-                    "Trancity",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
-                return;
-            }
+
             if (!IsDirectX9Present())
             {
+                Localization.ApplyLanguageByName(Localization.DetectSystemLanguage());
                 string msg =
-                    "Не обнаружен DirectX 9.0c runtime.\n\n" +
-                    "Игра использует SlimDX/Direct3D9, которому нужны d3dx9_*.dll.\n\n" +
-                    "Установите DirectX End-User Runtime с сайта Microsoft:\n\n" +
-                    "https://www.microsoft.com/download/details.aspx?id=35\n\n" +
-                    "Скопируйте ссылку в браузер, установите DirectX и запустите игру снова.\n\n" +
-                    "После OK игра будет закрыта.";
+                    string.Format(Localization.Ui("DirectXMissing", "Не найден DirectX 9.0c. Для SlimDX требуются библиотеки d3dx9_*.dll.\n\nУстановите DirectX End-User Runtime с сайта Microsoft и запустите игру снова:\n{0}\n\nПосле нажатия ОК игра закроется.", "DirectX 9.0c was not found. SlimDX requires the d3dx9_*.dll libraries.\n\nInstall the DirectX End-User Runtime from Microsoft and restart the game:\n{0}\n\nThe game will close when you click OK."), "https://www.microsoft.com/download/details.aspx?id=35");
 
                 MessageBox.Show(msg, "Trancity",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -364,6 +369,11 @@ namespace Trancity
 
             foreach (string text in args)
             {
+                if (text.StartsWith("-zip-city=", StringComparison.OrdinalIgnoreCase))
+                {
+                    CityPackage.SelectMap(mainForm.настройки.cityFilename, text.Substring(10));
+                    continue;
+                }
                 switch (text)
                 {
                     case "-limited":
@@ -465,6 +475,8 @@ namespace Trancity
                 if (mainForm.настройки.игроки != null && mainForm.настройки.игроки.Length > 0)
                     p = mainForm.настройки.игроки[0];
 
+                mainForm._editorPreview = true;
+                mainForm.настройки.networkEnabled = false;
                 p.имя = "Editor";
                 p.вИгре = true;
                 p.spawnMode = 2;          // ★ точный спавн (0,0) без fallback
@@ -522,26 +534,9 @@ namespace Trancity
                 }
                 else
                 {
-                    // ★ Дополнительно нормализуем игроков: оставляем только тех,
-                    //   у кого вИгре = true (как делает Options при закрытии).
-                    //   Иначе в игру попадут «выключенные» игроки.
-                    if (mainForm.настройки.игроки != null && mainForm.настройки.игроки.Length > 0)
-                    {
-                        List<НастройкиЗапускаИгрока> list = new List<НастройкиЗапускаИгрока>();
-                        for (int i = 0; i < mainForm.настройки.игроки.Length; i++)
-                        {
-                            if (mainForm.настройки.игроки[i].вИгре)
-                                list.Add(mainForm.настройки.игроки[i]);
-                        }
-                        if (list.Count == 0)
-                        {
-                            // Ни один игрок не помечен как «в игре» — включаем первого.
-                            list.Add(mainForm.настройки.игроки[0]);
-                        }
-                        mainForm.настройки.игроки = list.ToArray();
-                        mainForm.настройки.количествоИгроков = mainForm.настройки.игроки.Length;
-                    }
-
+                    // Фильтруем только после сохранения полного списка профилей.
+                    if (Array.FindIndex(mainForm.настройки.игроки, p => p.вИгре) < 0 && mainForm.настройки.игроки.Length > 0)
+                        mainForm.настройки.игроки[0].вИгре = true;
                     Logger.Log("MainForm", "Quick start: game starting with options.ini directly");
                 }
             }
@@ -550,6 +545,7 @@ namespace Trancity
                 // Обычный путь — показать Options.
                 using (Options options = new Options(mainForm.настройки))
                 {
+                    options.Shown += delegate { Logger.Log("Startup", "Options shown ms = " + menuTimer.ElapsedMilliseconds); };
                     DialogResult dialogResult = options.ShowDialog();
                     if (dialogResult != DialogResult.OK)
                     {
@@ -575,6 +571,7 @@ namespace Trancity
                 Logger.Log("MainForm.NetSeed",
                     "start time normalized to " + t + " (сетевой режим)");
             }
+            Stopwatch startup = Stopwatch.StartNew();
             mainForm.СохранитьНастройки();
 
             if (mainForm.настройки.игроки.Length > 1)
@@ -584,6 +581,7 @@ namespace Trancity
                 for (int i = 0; i < игроки.Length; i++)
                 {
                     НастройкиЗапускаИгрока item = игроки[i];
+                    item.bindingIndex = i;
                     if (item.вИгре)
                     {
                         list.Add(item);
@@ -618,34 +616,16 @@ namespace Trancity
                 "mode=" + (skyName ?? "(null)")
                 + "  draw=" + SkyBox.draw
                 + "  selected=" + (SkyBox.SelectedFx ?? "(null)"));
-            // Синхронизируем enableShaders, чтобы редактор/старые пути
-            // не расходились с новым полем.
-            mainForm.настройки.enableShaders = skyEnabled;
+            // Чтение XML не требует устройства Direct3D. Все объекты игрового
+            // мира и ресурсы графики по-прежнему создаются на главном потоке.
+            string cityFile = CityPackage.Open(Path.GetFullPath(mainForm.настройки.cityFilename), false);
+            Directory.SetCurrentDirectory(Path.Combine(Application.StartupPath, "Data"));
+            System.Xml.XmlDocument cityDocument = null;
+            Thread cityReader = new Thread(delegate() { cityDocument = Xml.TryOpenDocument(cityFile); });
+            cityReader.IsBackground = true;
+            cityReader.Start();
 
-            Logger.Log("MainForm.Skybox",
-                "mode=" + (skyName ?? "(null)")
-                + "  draw=" + SkyBox.draw
-                + "  selected=" + (SkyBox.SelectedFx ?? "(legacy)"));
-
-            Directory.SetCurrentDirectory(Application.StartupPath + "\\Data");
-
-            // ★ Читаем DeviceOptions и клампим РАЗМЕР внутри опций, а не в форме.
-            //   Обращение к mainForm.ClientSize до Initialize создаёт handle и
-            //   RenderForm автоматически поднимает рендерер — второй раз Initialize
-            //   уже не пройдёт.
-            DeviceOptions devOpts = default(DeviceOptions);
-            {
-                string devPath = System.IO.Path.Combine(
-                    System.IO.Path.Combine(Application.StartupPath, "Data"),
-                    "DeviceOptions.xml");
-
-                // Используем тот же класс, что Options.cs — он умеет читать XML.
-                using (var devDlg = new DeviceOptionsDialog(devPath))
-                {
-                    devOpts = devDlg.subj;
-                }
-            }
-
+            DeviceOptions devOpts = DeviceOptionsDialog.ReadDisplaySettings("DeviceOptions.xml");
             if (devOpts.windowed)
             {
                 var wa = Screen.PrimaryScreen.WorkingArea;
@@ -676,6 +656,7 @@ namespace Trancity
 
 
             mainForm.Show();
+            Logger.Log("Startup", "Window ms = " + startup.ElapsedMilliseconds);
             MyGUI.Splash();
 
             if (flag)
@@ -703,7 +684,7 @@ namespace Trancity
             {
                 try
                 {
-                    splashCityName = System.IO.Path.GetFileNameWithoutExtension(
+                    splashCityName = CityPackage.DisplayName(
                                          mainForm.настройки.cityFilename);
                 }
                 catch { splashCityName = "Default"; }
@@ -716,7 +697,19 @@ namespace Trancity
 
             mainForm._игра.menu = new MyMenu();
             mainForm._игра.мир = new World();
-            mainForm._игра.мир.ЗагрузитьГород(mainForm.настройки.cityFilename);
+            while (!cityReader.Join(30))
+            {
+                Application.DoEvents();
+                if (mainForm.IsDisposed || !mainForm.Visible) return;
+            }
+            if (cityDocument == null || cityDocument["City"] == null)
+            {
+                MessageBox.Show(Localization.Ui("LoadFailed", "Не удалось загрузить карту ", "Could not load map ") + cityFile, "Trancity");
+                return;
+            }
+            mainForm._игра.мир.ЗагрузитьГород(cityFile, cityDocument);
+            cityDocument = null;
+            Logger.Log("Startup", "City ready ms = " + startup.ElapsedMilliseconds);
             mainForm._игра.мир.time = mainForm.настройки.начальноеВремя;
             if (mainForm._игра.мир.time < 10800.0)
             {
@@ -773,6 +766,7 @@ namespace Trancity
                     Logger.Log("MainForm.Net", "start fail: " + ex);
                 }
             }
+            Logger.Log("Startup", "Transport ready ms = " + startup.ElapsedMilliseconds);
             mainForm._игра.мир.Create_Meshes();
 
             if (flag)
@@ -785,6 +779,7 @@ namespace Trancity
             }
 
             Logger.Log(flag ? "Sound enabled" : "Sound disabled");
+            Logger.Log("Startup", "Game ready ms = " + startup.ElapsedMilliseconds);
             Logger.Log("Game started");
 
             if (thread_test)
@@ -822,7 +817,6 @@ namespace Trancity
             {
                 while (IsApplicationIdle() && !exiting)
                 {
-                    mainForm.TickWindowState();
                     if (!MyDirectInput.Process() && MyDirectInput.alt_f4)
                     {
                         MyDirectInput.Free();
@@ -846,7 +840,7 @@ namespace Trancity
                         try { mainForm._игра?.NetworkShutdown(); } catch { }
 
                         MessageBox.Show(
-                            MainForm.Net.HostShutdownReason ?? "Хост завершил игру.",
+                            MainForm.Net.HostShutdownReason ?? Localization.Ui("HostEnded", "Хост завершил игру.", "The host ended the game."),
                             "Trancity",
                             MessageBoxButtons.OK,
                             MessageBoxIcon.Information);
@@ -861,22 +855,14 @@ namespace Trancity
 
                     // Если рендер на паузе (свёрнутое окно, device lost) — не
                     // обновляем мир, иначе копится прошлоВремени и всё летит.
-                    bool renderPaused = false;
-                    try
-                    {
-                        if (MyDirect3D._newDevice != null && MyDirect3D._newDevice.IsDeviceLost)
-                            renderPaused = true;
-                    }
-                    catch { renderPaused = true; }
+                    bool renderPaused = mainForm.RenderingSuspended ||
+                        (DateTime.Now - last_restore_time).TotalMilliseconds < 500 ||
+                        !MyDirect3D.EnsureDeviceReady(mainForm._игра.мир.skybox?.DeviceEffect);
 
-                    if (renderPaused)
+                    if (mainForm.PauseInBackground(mainForm._игра.мир, renderPaused) || renderPaused)
                     {
-                        // Сбрасываем системное время, чтобы на первом кадре после
-                        // возврата dt не был гигантским.
-                        mainForm._игра.мир.Обновить_время();
-                        //mainForm._игра.мир.системноеВремя = (double)Environment.TickCount / mainForm._игра.мир.time_speed;
-                        mainForm._игра.мир.системноеВремя = (double)Environment.TickCount / 1000.0;
-                        Thread.Sleep(16);
+                        mainForm._игра.мир.системноеВремя = 0;
+                        Thread.Sleep(32);
                         continue;
                     }
 
@@ -891,16 +877,15 @@ namespace Trancity
                         mainForm._игра.мир.Обновить_время();
                     }
 
-                    if (flag)
+                    if (MyXAudio2.Device != null)
                     {
                         mainForm._игра.мир.UpdateSound(mainForm._игра.игроки, mainForm._игра.активна);
                     }
                     try { mainForm._игра.Render(); }
                     catch (SlimDX.Direct3D9.Direct3D9Exception ex)
                     {
-                        Logger.Log("MainForm.Idle.Render", ex.Message);
+                        Logger.Log("MainForm.Idle.Render", ex.ToString());
                     }
-                    mainForm._игра.Render();
                 }
             };
 
@@ -929,6 +914,8 @@ namespace Trancity
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
+            minimized = WindowState == FormWindowState.Minimized;
+            if (MyDirect3D.device != null && !MyDirect3D.windowed) return;
             if (!IsHandleCreated || WindowState != FormWindowState.Normal) return;
 
             var wa = Screen.FromControl(this).WorkingArea;
@@ -959,7 +946,7 @@ namespace Trancity
 
                 if (MainForm.Net != null && MainForm.Net.Role == NetRole.Host)
                 {
-                    MainForm.Net.SendHostShutdown("Хост завершил игру");
+                    MainForm.Net.SendHostShutdown(Localization.Ui("HostEnded", "Хост завершил игру.", "The host ended the game."));
                 }
 
                 Application.Exit();
@@ -974,59 +961,18 @@ namespace Trancity
 
             // Даём Windows нормально свернуть/развернуть окно.
             base.WndProc(ref m);
-
-            // ★ Свернули — переводим swap chain в оконный режим.
-            //   В fullscreen D3D9 Present на свёрнутом окне вешает поток,
-            //   а Reset до разворота не пройдёт, пока мы в fullscreen.
-            if (m.Msg == WM_SIZE && m.WParam.ToInt32() == SIZE_MINIMIZED)
-            {
-                MyDirect3D.OnWindowMinimized();
-            }
-
-            // ★ Разворот/активация.
-            if (m.Msg == WM_ACTIVATEAPP)
-            {
-                bool active = m.WParam.ToInt32() != 0;
-                if (active)
-                {
-                    MyDirect3D.OnWindowRestored();
-
-                    if (WindowState == FormWindowState.Minimized)
-                        WindowState = FormWindowState.Normal;
-                }
-            }
         }
 
         protected override void OnDeactivate(EventArgs e)
         {
             MyDirectInput.Unacquire();
-            if (base.WindowState == FormWindowState.Minimized)
-            {
-
-                base.ShowInTaskbar = false;
-                base.Visible = false;
-            }
             base.OnDeactivate(e);
         }
 
         protected override void OnActivated(EventArgs e)
         {
             MyDirectInput.Acquire();
-
-            if (!Visible)
-            {
-                ShowInTaskbar = true;
-                Visible = true;
-            }
-            if (WindowState == FormWindowState.Minimized)
-            {
-                WindowState = FormWindowState.Normal;
-            }
-
-            // Небольшая задержка перед Reset — окно должно встать на место,
-            // иначе SlimDX упадёт с D3DERR_INVALIDCALL.
             last_restore_time = DateTime.Now;
-            Game._deviceLostFailCount = 0;
             base.OnActivated(e);
         }
 
@@ -1052,17 +998,22 @@ namespace Trancity
 
         private void ЗагрузитьНастройки()
         {
-            KeyBindings.Load();
+
             Directory.SetCurrentDirectory(Application.StartupPath);
             using Ini ini = new Ini(".\\options.ini", StreamWorkMode.Read);
             настройки.начальноеВремя = ini.ReadInt("Common", "startupTime", 25200);
             настройки.автоматическоеУправление = ini.ReadBool("Common", "autoControl", default_value: false);
             настройки.поворачиватьКамеру = ini.ReadBool("Common", "rotateCam", default_value: true);
             настройки.качествоРельсов = ini.ReadDouble("Common", "splinesQuality", 4.0);
-            настройки.cityFilename = ini.Read("Common", "cityFilename", string.Empty);
+            настройки.localCityFilename = ini.Read("Common", "cityFilename", string.Empty);
+            string archive = ini.Read("Common", "zipFilename", "");
+            настройки.cityFilename = CityPackage.IsZip(archive) && File.Exists(archive)
+                ? archive : настройки.localCityFilename;
+            if (CityPackage.IsZip(настройки.localCityFilename)) настройки.localCityFilename = "";
+            CityPackage.SelectMap(настройки.cityFilename, ini.Read("Common", "zipCity", ""));
             настройки.стрелкиНаоборот = ini.ReadBool("Common", "invRailArrows", default_value: false);
             настройки.noSound = ini.ReadBool("Common", "noSound", default_value: false);
-            настройки.soundVolume = ini.ReadInt("Common", "soundVolume", 80);
+            настройки.soundVolume = Math.Max(0, Math.Min(100, ini.ReadInt("Common", "soundVolume", 80)));
             настройки.noStops = ini.ReadBool("Common", "noStops", default_value: false);
             настройки.nonExclusiveKeyboard = ini.ReadBool("Common", "nonExclusiveKeyboard", default_value: false);
             настройки.nonExclusiveMouse = ini.ReadBool("Common", "nonExclusiveMouse", default_value: false);
@@ -1098,17 +1049,19 @@ namespace Trancity
             }
 
             настройки.skyboxName = ini.Read("Common", "skyboxName", "");
-            настройки.количествоИгроков = ini.ReadInt("Common", "playersCount", 0);
+            настройки.количествоИгроков = Math.Max(1, ini.ReadInt("Common", "playersCount", 0));
+            PlayerBindingsStore.EnsureCount(настройки.количествоИгроков);
+            KeyBindings.Load();
             настройки.игроки = new НастройкиЗапускаИгрока[настройки.количествоИгроков];
             for (int i = 0; i < настройки.количествоИгроков; i++)
             {
                 string section = $"Player {i}";
                 настройки.игроки[i].имя = ini.Read(section, "name", "Игрок " + i);
-                настройки.игроки[i].inputGuid = new Guid(ini.Read(section, "inputGuid", string.Empty));
+                настройки.игроки[i].inputGuid = new Guid(ini.Read(section, "inputGuid", Guid.Empty.ToString()));
                 настройки.игроки[i].подвижнойСостав = ini.Read(section, "transport", "");
                 настройки.игроки[i].маршрут = ini.ReadInt(section, "route", 0);
                 настройки.игроки[i].наряд = ini.ReadInt(section, "order", 0);
-                настройки.игроки[i].вИгре = ini.ReadBool(section, "inGame", default_value: false);
+                настройки.игроки[i].вИгре = ini.ReadBool(section, "inGame", default_value: i == 0);
                 настройки.игроки[i].spawnMode = ini.ReadInt(section, "spawnMode", 0);
                 настройки.игроки[i].spawnStopIndex = ini.ReadInt(section, "spawnStopIndex", -1);
                 настройки.игроки[i].spawnX = ini.ReadDouble(section, "spawnX", 0.0);
@@ -1122,15 +1075,46 @@ namespace Trancity
             настройки.networkPlayerName = ini.Read("Common", "networkPlayerName", "");
         }
 
+        internal void ApplySound(bool enabled, int volume)
+        {
+            volume = Math.Max(0, Math.Min(100, volume));
+            try
+            {
+                if (enabled && MyXAudio2.Device == null)
+                {
+                    MyXAudio2.Initialize(SoundDeviceType.XAudio2);
+                    _игра.мир.CreateSound(false);
+                }
+                if (MyXAudio2.Device != null)
+                    MyXAudio2.Device.MasterVolume = enabled ? volume / 100f : 0f;
+                настройки.noSound = !enabled;
+                настройки.soundVolume = volume;
+                // В игре список профилей уже отфильтрован. Пишем только звук.
+                if (_editorPreview) return;
+                using (var ini = new Ini(System.IO.Path.Combine(Application.StartupPath, "options.ini"), StreamWorkMode.Write))
+                {
+                    ini.Write("Common", "soundVolume", volume.ToString());
+                    ini.Write("Common", "noSound", (!enabled).ToString());
+                    if (ini.WriteFailed) Logger.Log("Sound", "Cannot save audio settings");
+                }
+            }
+            catch (Exception ex) { Logger.Log("Sound", ex.Message); }
+        }
+
         public void СохранитьНастройки()
         {
+            // Временный профиль Editor действует только в этом процессе.
+            if (_editorPreview) return;
             Directory.SetCurrentDirectory(Application.StartupPath);
             using Ini ini = new Ini(".\\options.ini", StreamWorkMode.Write);
             ini.Write("Common", "startupTime", настройки.начальноеВремя.ToString());
             ini.Write("Common", "autoControl", настройки.автоматическоеУправление.ToString());
             ini.Write("Common", "rotateCam", настройки.поворачиватьКамеру.ToString());
             ini.Write("Common", "splinesQuality", настройки.качествоРельсов.ToString());
-            ini.Write("Common", "cityFilename", (настройки.cityFilename != null) ? настройки.cityFilename : "");
+            bool zip = CityPackage.IsZip(настройки.cityFilename);
+            ini.Write("Common", "cityFilename", (zip ? настройки.localCityFilename : настройки.cityFilename) ?? "");
+            ini.Write("Common", "zipFilename", zip ? настройки.cityFilename : "");
+            ini.Write("Common", "zipCity", CityPackage.SelectedMap(настройки.cityFilename) ?? "");
             ini.Write("Common", "invRailArrows", настройки.стрелкиНаоборот.ToString());
             ini.Write("Common", "noSound", настройки.noSound.ToString());
             ini.Write("Common", "soundVolume", настройки.soundVolume.ToString());

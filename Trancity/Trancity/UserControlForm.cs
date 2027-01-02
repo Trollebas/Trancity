@@ -1,4 +1,4 @@
-using Common;
+﻿using Common;
 using SlimDX.DirectInput;
 using System;
 using System.Collections.Generic;
@@ -39,6 +39,11 @@ namespace Trancity
         // Общие
         private Label  Hint_Label;
         private Button Assign_Button;      // назначить клавишу
+        private readonly CheckBox disableTooltips = new CheckBox { Left = 12, Top = 525, AutoSize = true };
+        private ToolTip bindingHints;
+        private readonly CheckBox disableZipConfirmation = new CheckBox { Left = 12, Top = 548, AutoSize = true };
+        private readonly Button clearBinding = new Button { Left = 456, Top = 448, Width = 156, Height = 30 };
+        private readonly Button clearBoth = new Button { Left = 456, Top = 484, Width = 156, Height = 30 };
         private Button AssignJoy_Button;   // назначить кнопку джойстика
         private Button Defaults_Button;
         private Button Reset_Button;
@@ -71,6 +76,7 @@ namespace Trancity
             { "Питание (вкл/выкл)", "Power" },
             { "Двери водителя", "DriverDoors" },
             { "Все двери", "AllDoors" },
+            { "Возврат на дорогу", "ReturnToRoad" },
             { "Стояночный тормоз", "StandBrake" },
             { "Фары", "Headlights" },
             { "Токоприёмник", "Pantograph" },
@@ -113,14 +119,23 @@ namespace Trancity
 
         public UserControlForm() : this(0, new string[] { "Игрок 1" }) { }
 
-        public UserControlForm(int playerIndex, string[] playerNames)
+        internal readonly ComboBox DeviceBox = new ComboBox { Left = 282, Top = 9, Width = 330, DropDownStyle = ComboBoxStyle.DropDownList };
+        private readonly Guid[] _devices;
+        private Guid[] _originalDevices;
+        private bool _loadingAxes;
+        private DirectInput _input;
+        private Joystick _joystick;
+        private int _retryAt;
+        private readonly Label[] _levels = new Label[3];
+
+        public UserControlForm(int playerIndex, string[] playerNames, Guid[] devices = null)
         {
             InitializeComponent();
             Localization.ApplyLocalization(this);
             this.Text = Localization.current_.control_settings ?? "Управление";
 
             // ★ РУЧНАЯ ЛОКАЛИЗАЦИЯ ЭЛЕМЕНТОВ УПРАВЛЕНИЯ
-            Player_Label.Text = Localization.current_.Player_word + ":" ?? "Игрок:";
+            Player_Label.Text = (Localization.current_.Player_word ?? "Игрок") + ":";
 
             Tab_Keyboard.Text = Localization.current_.Tab_Keyboard ?? "Клавиатура";
             Tab_Joystick.Text = Localization.current_.Tab_Joystick ?? "Джойстик / Руль";
@@ -138,6 +153,12 @@ namespace Trancity
             AxisBrake_Label.Text = Localization.current_.AxisBrake_Label ?? "Тормоз:";
 
             // Кнопки
+            clearBinding.Text = Localization.Ui("ClearBinding", "Снять назначение", "Clear binding");
+            clearBoth.Text = Localization.Ui("ClearBoth", "Снять оба назначения", "Clear both bindings");
+            clearBinding.Click += delegate { ClearSelected(false); };
+            clearBoth.Click += delegate { ClearSelected(true); };
+            Controls.Add(clearBinding);
+            Controls.Add(clearBoth);
             Assign_Button.Text = Localization.current_.Assign_Button ?? "Назначить клавишу";
             AssignJoy_Button.Text = Localization.current_.AssignJoy_Button ?? "Назначить кнопку";
             Defaults_Button.Text = Localization.current_.Defaults_Button ?? "По умолчанию";
@@ -146,14 +167,45 @@ namespace Trancity
             Close_Button.Text = Localization.current_.Close_Button ?? "Закрыть";
 
 
-            KeyBindings.Load();
+
 
             _playerNames = playerNames;
             if (_playerNames == null || _playerNames.Length == 0)
                 _playerNames = new string[] { "Игрок 1" };
 
             _playerCount = Math.Max(1, _playerNames.Length);
+            _devices = devices ?? new Guid[_playerCount];
             PlayerBindingsStore.EnsureCount(_playerCount);
+            KeyBindings.Load();
+            disableTooltips.Text = Localization.Ui("DisableTooltips", "Отключить всплывающие подсказки в меню и редакторе", "Disable tooltips in menus and the editor");
+            disableTooltips.Checked = KeyBindings.DisableTooltips;
+            Controls.Add(disableTooltips);
+            disableZipConfirmation.Text = Localization.Ui("DisableZipConfirmation", "Не спрашивать о загрузке карты из ZIP при запуске", "Skip ZIP map confirmation at startup");
+            disableZipConfirmation.Checked = KeyBindings.DisableZipConfirmation;
+            Controls.Add(disableZipConfirmation);
+            bindingHints = new ToolTip(components) { Active = !disableTooltips.Checked, AutoPopDelay = 12000 };
+            bindingHints.SetToolTip(clearBinding, Localization.Ui("HintClearBinding", "Удаляет назначение на текущей вкладке. На другой вкладке оно сохранится.", "Clears the selected binding on this tab. The binding on the other tab stays unchanged."));
+            bindingHints.SetToolTip(clearBoth, Localization.Ui("HintClearBoth", "Снимает и клавишу, и кнопку руля или джойстика для выбранного действия.", "Clears both the keyboard key and the wheel or joystick button for the selected action."));
+            disableTooltips.CheckedChanged += delegate { bindingHints.Active = !disableTooltips.Checked; };
+            Controls.Add(DeviceBox);
+            DeviceBox.SelectionChangeCommitted += delegate {
+                int index = DeviceBox.SelectedIndex;
+                if (index < 0) return;
+                _devices[_currentPlayer] = MyDirectInput.DeviceGuids[index];
+                ReleaseJoystick();
+                UpdateHint();
+            };
+            Tab_Main.SelectedIndexChanged += delegate { ReleaseJoystick(); UpdateHint(); UpdateAssignmentButtons(); };
+            DeviceBox.SelectedIndexChanged += delegate { UpdateAssignmentButtons(); };
+            KeysListView.SelectedIndexChanged += delegate { UpdateAssignmentButtons(); };
+            JoyListView.SelectedIndexChanged += delegate { UpdateAssignmentButtons(); };
+            Shown += delegate { UpdateAssignmentButtons(); };
+            UpdateAssignmentButtons();
+            for (int i = 0; i < _levels.Length; i++)
+            {
+                _levels[i] = new Label { Left = 455, Top = 23 + 30 * i, Width = 110 };
+                Axes_Group.Controls.Add(_levels[i]);
+            }
 
             Snapshot();
 
@@ -187,6 +239,7 @@ namespace Trancity
 
         private void Snapshot()
         {
+            _originalDevices = (Guid[])_devices.Clone();
             _snapshot = new PlayerBindings[_playerCount];
             for (int p = 0; p < _playerCount; p++)
                 _snapshot[p] = PlayerBindingsStore.Get(p).Clone();
@@ -196,6 +249,7 @@ namespace Trancity
         {
             for (int p = 0; p < _playerCount; p++)
             {
+                _devices[p] = _originalDevices[p];
                 var src = _snapshot[p];
                 var dst = PlayerBindingsStore.Get(p);
                 Array.Copy(src.Keyboard, dst.Keyboard, src.Keyboard.Length);
@@ -232,7 +286,7 @@ namespace Trancity
                 }
 
                 var kItem = new ListViewItem(actionName);
-                kItem.SubItems.Add(pb.Keyboard[i].ToString());
+                kItem.SubItems.Add(KeyCaption(pb.Keyboard[i]));
                 KeysListView.Items.Add(kItem);
 
                 var jItem = new ListViewItem(actionName);
@@ -256,25 +310,28 @@ namespace Trancity
         {
             if (index < 0 || index >= KeysListView.Items.Count) return;
             KeysListView.Items[index].SubItems[1].Text =
-                PlayerBindingsStore.Get(_currentPlayer).Keyboard[index].ToString();
+                KeyCaption(PlayerBindingsStore.Get(_currentPlayer).Keyboard[index]);
         }
 
         private void RefreshJoyItem(int index)
         {
             if (index < 0 || index >= JoyListView.Items.Count) return;
             int btn = PlayerBindingsStore.Get(_currentPlayer).JoystickButtons[index];
-            JoyListView.Items[index].SubItems[1].Text = btn >= 0 ? ("Кнопка " + btn) : "—";
+            JoyListView.Items[index].SubItems[1].Text = btn >= 0 ? ((Localization.current_.JoyBtnColumn ?? "Кнопка") + " " + btn) : "—";
         }
 
         private void UpdateAxesControls()
         {
             var pb = PlayerBindingsStore.Get(_currentPlayer);
+            _loadingAxes = true;
             AxisSteer_Box.SelectedIndex      = AxisIndexToCombo(pb.SteerAxis);
             AxisSteer_Inv.Checked            = pb.SteerInvert;
             AxisThrottle_Box.SelectedIndex   = AxisIndexToCombo(pb.ThrottleAxis);
             AxisThrottle_Inv.Checked         = pb.ThrottleInvert;
             AxisBrake_Box.SelectedIndex      = AxisIndexToCombo(pb.BrakeAxis);
             AxisBrake_Inv.Checked            = pb.BrakeInvert;
+            _loadingAxes = false;
+            AxisBrake_Inv.Enabled = pb.ThrottleAxis != pb.BrakeAxis;
         }
 
         private static int AxisIndexToCombo(int axis)
@@ -340,14 +397,45 @@ namespace Trancity
 
         // ---------------- захват клавиши ----------------
 
+        private static string KeyCaption(Key key) => key == Key.Unknown ? "—" : key.ToString();
+
+        private void ClearSelected(bool both)
+        {
+            bool keyboard = Tab_Main.SelectedTab == Tab_Keyboard;
+            var list = keyboard ? KeysListView : JoyListView;
+            if (list.SelectedIndices.Count == 0) return;
+            int row = list.SelectedIndices[0];
+            var pb = PlayerBindingsStore.Get(_currentPlayer);
+            if (keyboard || both) pb.Keyboard[row] = Key.Unknown;
+            if (!keyboard || both) pb.JoystickButtons[row] = -1;
+            RefreshKeyItem(row);
+            RefreshJoyItem(row);
+            list.Focus();
+        }
+
+        private void BindingListKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Delete) return;
+            ClearSelected(false);
+            e.SuppressKeyPress = true;
+        }
+
+        private void UpdateAssignmentButtons()
+        {
+            Assign_Button.Visible = Tab_Main.SelectedTab == Tab_Keyboard;
+            AssignJoy_Button.Visible = Tab_Main.SelectedTab == Tab_Joystick;
+            bool ready = !_captureKey && !_captureJoy;
+            Assign_Button.Enabled = ready && Tab_Main.SelectedTab == Tab_Keyboard &&
+                KeysListView.SelectedIndices.Count == 1;
+            // Последний элемент списка устройств — клавиатура.
+            AssignJoy_Button.Enabled = ready && Tab_Main.SelectedTab == Tab_Joystick &&
+                DeviceBox.SelectedIndex >= 0 && DeviceBox.SelectedIndex < DeviceBox.Items.Count - 1 &&
+                JoyListView.SelectedIndices.Count == 1;
+        }
+
         private void Assign_ButtonClick(object sender, EventArgs e)
         {
-            if (KeysListView.SelectedIndices.Count == 0)
-            {
-                MessageBox.Show(this, Localization.current_.Hint_select_action, this.Text, 
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
+            if (!Assign_Button.Enabled) return;
             _captureIndex = KeysListView.SelectedIndices[0];
             _captureKey = true;
             _captureJoy = false;
@@ -359,13 +447,7 @@ namespace Trancity
 
         private void AssignJoy_ButtonClick(object sender, EventArgs e)
         {
-            if (JoyListView.SelectedIndices.Count == 0)
-            {
-                // ★ Локализация сообщения
-                MessageBox.Show(this, Localization.current_.Hint_select_action ?? "Сначала выберите действие.", this.Text,
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
+            if (!AssignJoy_Button.Enabled) return;
             _captureIndex = JoyListView.SelectedIndices[0];
             _captureKey = false;
             _captureJoy = true;
@@ -379,13 +461,14 @@ namespace Trancity
 
         private void SetButtonsEnabled(bool v)
         {
-            Assign_Button.Enabled    = v;
-            AssignJoy_Button.Enabled = v;
+            UpdateAssignmentButtons();
+            clearBinding.Enabled = clearBoth.Enabled = v;
             Defaults_Button.Enabled  = v;
             Reset_Button.Enabled     = v;
             KeysListView.Enabled     = v;
             JoyListView.Enabled      = v;
             Player_Box.Enabled       = v;
+            DeviceBox.Enabled = Save_Button.Enabled = v;
             Tab_Main.Enabled         = v;
 
             AxisSteer_Box.Enabled    = v;
@@ -393,7 +476,7 @@ namespace Trancity
             AxisBrake_Box.Enabled    = v;
             AxisSteer_Inv.Enabled    = v;
             AxisThrottle_Inv.Enabled = v;
-            AxisBrake_Inv.Enabled    = v;
+            AxisBrake_Inv.Enabled    = v && AxisThrottle_Box.SelectedIndex != AxisBrake_Box.SelectedIndex;
         }
 
         private void ExitCaptureMode()
@@ -407,6 +490,12 @@ namespace Trancity
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (_captureJoy && e.KeyCode == Keys.Escape)
+            {
+                e.SuppressKeyPress = true;
+                ExitCaptureMode();
+                return;
+            }
             if (!_captureKey) return;
             e.Handled = true;
             e.SuppressKeyPress = true;
@@ -430,19 +519,48 @@ namespace Trancity
 
         private void JoyTimer_Tick(object sender, EventArgs e)
         {
-            if (!_captureJoy) return;
-
-            // Находим джойстик, привязанный к текущему игроку.
-            JoystickState js = null;
-            int devIdx = FindPlayerJoystick(_currentPlayer);
-            if (devIdx >= 0) js = MyDirectInput.Joystick_States[devIdx];
-            if (js == null)
+            if (Tab_Main.SelectedTab != Tab_Joystick || !ContainsFocus || _captureKey) return;
+            int index = DeviceBox.SelectedIndex;
+            if (index < 0 || index >= DeviceBox.Items.Count - 1)
             {
-                Hint_Label.Text = Localization.current_.Hint_no_joystick ?? "Джойстик для игрока не найден. Esc — отмена.";
+                Hint_Label.Text = _captureJoy ? Localization.current_.Hint_no_joystick :
+                    Localization.Ui("SelectWheel", "Выберите джойстик или руль в списке справа от имени игрока.", "Select a joystick or wheel next to the player name.");
                 return;
             }
+            if (_retryAt != 0 && unchecked(Environment.TickCount - _retryAt) < 0) return;
+            JoystickState js;
+            try
+            {
+                if (_joystick == null)
+                {
+                    _input = new DirectInput();
+                    _joystick = new Joystick(_input, _devices[_currentPlayer]);
+                    MyDirectInput.ConfigureJoystick(_joystick, this);
+                    _joystick.Acquire();
+                    if (_captureJoy) Hint_Label.Text = Localization.current_.Hint_press_btn;
+                    else UpdateHint();
+                }
+                _joystick.Poll();
+                js = _joystick.GetCurrentState();
+            }
+            catch (DirectInputException)
+            {
+                ReleaseJoystick();
+                _retryAt = unchecked(Environment.TickCount + 1000);
+                Hint_Label.Text = Localization.current_.Hint_no_joystick;
+                return;
+            }
+            var pb = PlayerBindingsStore.Get(_currentPlayer);
+            double wheel = PlayerBindingsStore.GetAxisValue(js, pb.SteerAxis, pb.SteerInvert) / (double)MyDirectInput.AxisRange;
+            PlayerBindingsStore.ReadPedals(js, pb, out double gas, out double brake);
+            _levels[0].Text = pb.SteerAxis < 0 ? "—" : wheel.ToString("P0");
+            _levels[1].Text = pb.ThrottleAxis < 0 ? "—" : gas.ToString("P0");
+            _levels[2].Text = pb.BrakeAxis < 0 ? "—" : brake.ToString("P0");
+            if (_captureJoy) CaptureButtons(js.GetButtons());
+        }
 
-            bool[] now = js.GetButtons();
+        private void CaptureButtons(bool[] now)
+        {
             if (_prevJoyButtons == null || _prevJoyButtons.Length != now.Length)
             {
                 _prevJoyButtons = now;
@@ -453,8 +571,9 @@ namespace Trancity
             {
                 if (now[i] && !_prevJoyButtons[i])
                 {
-                    PlayerBindingsStore.Get(_currentPlayer).JoystickButtons[_captureIndex] = i;
-                    RefreshJoyItem(_captureIndex);
+                    var pb = PlayerBindingsStore.Get(_currentPlayer);
+                    pb.AssignButton(_captureIndex, i);
+                    for (int row = 0; row < JoyListView.Items.Count; row++) RefreshJoyItem(row);
                     ExitCaptureMode();
                     return;
                 }
@@ -462,19 +581,22 @@ namespace Trancity
             _prevJoyButtons = now;
         }
 
-        /// <summary>
-        /// Ищет индекс джойстика в MyDirectInput по GUID-у текущего игрока.
-        /// Если у игрока не назначен девайс — берёт первый доступный.
-        /// </summary>
-        private int FindPlayerJoystick(int playerIndex)
+        internal void SelectPlayerDevice()
         {
-            if (MyDirectInput.JoystickDevices == null
-                || MyDirectInput.JoystickDevices.Length == 0) return -1;
+            ReleaseJoystick();
+            int index = MyDirectInput.DeviceGuids == null ? -1 : Array.IndexOf(MyDirectInput.DeviceGuids, _devices[_currentPlayer]);
+            DeviceBox.SelectedIndex = index < DeviceBox.Items.Count ? index : -1;
+        }
 
-            // У UserControlForm нет прямого доступа к настройкам игроков,
-            // поэтому просто берём первый джойстик — при запуске игра сама
-            // назначит правильный GUID.
-            return 0;
+        private void ReleaseJoystick()
+        {
+            if (_joystick != null) _joystick.Dispose();
+            if (_input != null) _input.Dispose();
+            _joystick = null;
+            _input = null;
+            _retryAt = 0;
+            _prevJoyButtons = null;
+            foreach (Label level in _levels) if (level != null) level.Text = "";
         }
 
         // ---------------- кнопки ----------------
@@ -489,13 +611,20 @@ namespace Trancity
         private void Reset_ButtonClick(object sender, EventArgs e)
         {
             RestoreSnapshot();
+            disableTooltips.Checked = KeyBindings.DisableTooltips;
+            disableZipConfirmation.Checked = KeyBindings.DisableZipConfirmation;
+            SelectPlayerDevice();
             RefreshLists();
             UpdateAxesControls();
         }
 
         private void Save_ButtonClick(object sender, EventArgs e)
         {
-            KeyBindings.Save();       // записывает и Keys, и PlayerN.*
+            if (!KeyBindings.Save(disableTooltips.Checked, disableZipConfirmation.Checked))
+            {
+                MessageBox.Show(this, Localization.Ui("BindingsWriteError", "Не удалось записать настройки управления в options.ini. Проверьте права на запись.", "Could not save controls to options.ini. Check write permissions."), Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
             Snapshot();
             DialogResult = DialogResult.OK;
             Close();
@@ -503,7 +632,6 @@ namespace Trancity
 
         private void Close_ButtonClick(object sender, EventArgs e)
         {
-            RestoreSnapshot();
             DialogResult = DialogResult.Cancel;
             Close();
         }
@@ -512,6 +640,7 @@ namespace Trancity
         {
             if (Player_Box.SelectedIndex < 0) return;
             _currentPlayer = Player_Box.SelectedIndex;
+            SelectPlayerDevice();
             RefreshLists();
             UpdateAxesControls();
             UpdateHint();
@@ -520,12 +649,14 @@ namespace Trancity
         private void Axis_Changed(object sender, EventArgs e)
         {
             var pb = PlayerBindingsStore.Get(_currentPlayer);
+            if (_loadingAxes) return;
             pb.SteerAxis      = ComboToAxisIndex(AxisSteer_Box.SelectedIndex);
             pb.SteerInvert    = AxisSteer_Inv.Checked;
             pb.ThrottleAxis   = ComboToAxisIndex(AxisThrottle_Box.SelectedIndex);
             pb.ThrottleInvert = AxisThrottle_Inv.Checked;
             pb.BrakeAxis      = ComboToAxisIndex(AxisBrake_Box.SelectedIndex);
             pb.BrakeInvert    = AxisBrake_Inv.Checked;
+            AxisBrake_Inv.Enabled = pb.ThrottleAxis != pb.BrakeAxis;
         }
 
         private void KeysListView_DoubleClick(object sender, EventArgs e)
@@ -578,10 +709,17 @@ namespace Trancity
 
         // ---------------- Dispose / InitializeComponent ----------------
 
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (DialogResult != DialogResult.OK) RestoreSnapshot();
+            base.OnFormClosed(e);
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                ReleaseJoystick();
                 if (_joyTimer != null) { _joyTimer.Stop(); _joyTimer.Dispose(); }
                 if (components != null) components.Dispose();
             }
@@ -673,6 +811,8 @@ namespace Trancity
             this.JoyListView.MultiSelect = false;
             this.JoyListView.HideSelection = false;
             this.JoyListView.Columns.AddRange(new[] { JoyActionColumn, JoyBtnColumn });
+            KeysListView.KeyDown += BindingListKeyDown;
+            JoyListView.KeyDown += BindingListKeyDown;
             this.JoyListView.DoubleClick += JoyListView_DoubleClick;
             this.JoyActionColumn.Text = "Действие";  this.JoyActionColumn.Width = 420;
             this.JoyBtnColumn.Text    = "Кнопка";    this.JoyBtnColumn.Width    = 140;
@@ -701,12 +841,11 @@ namespace Trancity
             this.Hint_Label.Paint += Hint_Label_Paint;
 
             this.Assign_Button.Location = new System.Drawing.Point(12, 448);
-            this.Assign_Button.Size = new System.Drawing.Size(140, 30);
+            this.Assign_Button.Size = new System.Drawing.Size(288, 30);
             this.Assign_Button.Text = "Назначить клавишу";
             this.Assign_Button.Click += Assign_ButtonClick;
 
-            this.AssignJoy_Button.Location = new System.Drawing.Point(160, 448);
-            this.AssignJoy_Button.Size = new System.Drawing.Size(140, 30);
+            this.AssignJoy_Button.Bounds = this.Assign_Button.Bounds;
             this.AssignJoy_Button.Text = "Назначить кнопку";
             this.AssignJoy_Button.Click += AssignJoy_ButtonClick;
 
@@ -732,7 +871,7 @@ namespace Trancity
 
             // ----- форма -----
             this.AutoScaleMode = AutoScaleMode.None;
-            this.ClientSize = new System.Drawing.Size(625, 526);
+            this.ClientSize = new System.Drawing.Size(625, 577);
             this.Controls.Add(this.Player_Label);
             this.Controls.Add(this.Player_Box);
             this.Controls.Add(this.Tab_Main);

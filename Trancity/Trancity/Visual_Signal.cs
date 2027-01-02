@@ -47,16 +47,26 @@ namespace Trancity
 			: base(_name, 3)
 		{
 			система = _signal_system;
-			green_mtrl = (int)model.FindNumericArg("green_mtrl", -1);
-			red_mtrl = (int)model.FindNumericArg("red_mtrl", -1);
+			// Логический сигнал привязан к дороге даже без 3D-модели.
+            green_mtrl = (int)(model?.FindNumericArg("green_mtrl", -1) ?? -1);
+			red_mtrl = (int)(model?.FindNumericArg("red_mtrl", -1) ?? -1);
 		}
 
-		public override void CreateMesh()
+		internal void SwapModel(Visual_Signal temp)
+        {
+            SwapSignal(temp);
+            SwapField(ref green_mtrl, ref temp.green_mtrl);
+            SwapField(ref red_mtrl, ref temp.red_mtrl);
+            
+        }
+
+        public override void CreateMesh()
 		{
 			if (model != null)
 			{
 				meshDir = model.dir;
 				base.CreateMesh();
+                if (_meshMaterials == null) return;
 				if (green_mtrl >= _meshMaterials.Length)
 				{
 					green_mtrl = -1;

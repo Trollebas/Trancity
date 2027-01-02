@@ -11,13 +11,36 @@ namespace Trancity
 {
 	public partial class Editor
 	{
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Enter && _editorReady && !loadingCity && !savingZip)
+            {
+                // Ignore auto-repeat so holding Enter cannot place the new preview.
+                bool repeat = (msg.LParam.ToInt64() & (1L << 30)) != 0;
+                if (TryBuildWithEnter(repeat)) return true;
+            }
+            if (keyData == (Keys.Control | Keys.Y) && !loadingCity &&
+                Edit_Item.Enabled && Redo_Item.Enabled)
+            {
+                Redo_Item.PerformClick();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         private System.Drawing.Bitmap _editorSplashBg;
         private void Editor_Form_Closing(object sender, CancelEventArgs e)
 		{
-            if (_wheelFilter != null)
+            if (loadingCity) { e.Cancel = true; return; }
+            if (modified)
             {
-                Application.RemoveMessageFilter(_wheelFilter);
-                _wheelFilter = null;
+                var choice = MessageBox.Show(Localization.current_.save_quit, "Transedit",
+                    MessageBoxButtons.YesNoCancel, MessageBoxIcon.Exclamation);
+                if (choice == DialogResult.Cancel || (choice == DialogResult.Yes && !SaveCity(false)))
+                {
+                    e.Cancel = true;
+                    return;
+                }
             }
             Refresh_Timer.Enabled = false;
             try
@@ -29,18 +52,6 @@ namespace Trancity
                 EditorConfig.Save();
             }
             catch { }
-            if (modified)
-			{
-				switch (MessageBox.Show(Localization.current_.save_quit, "Transedit", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Exclamation))
-				{
-				case DialogResult.Cancel:
-					e.Cancel = true;
-					break;
-				case DialogResult.Yes:
-					Save_Item_Click(sender, e);
-					break;
-				}
-			}
             if (_wheelFilter != null)
             {
                 Application.RemoveMessageFilter(_wheelFilter);
@@ -50,9 +61,59 @@ namespace Trancity
         /// <summary>
         /// Нажатые кнопки в редакторе
         /// </summary>
-		private void Editor_Form_KeyDown(object sender, KeyEventArgs e)
+        private static DoublePoint HalfTurn(DoublePoint point, DoublePoint pivot)
+        {
+            return new DoublePoint(2 * pivot.x - point.x, 2 * pivot.y - point.y);
+        }
+
+        private static bool CloseOpenList(Control parent)
+        {
+            foreach (Control child in parent.Controls)
+            {
+                if (!child.Visible) continue;
+                if (child is ComboBox box && box.DroppedDown)
+                {
+                    box.DroppedDown = false;
+                    return true;
+                }
+                if (child.HasChildren && CloseOpenList(child)) return true;
+            }
+            return false;
+        }
+
+        private void Editor_Form_KeyDown(object sender, KeyEventArgs e)
 		{
-			e.SuppressKeyPress = !edit_panel.Enabled;
+            if (loadingCity) { e.SuppressKeyPress = true; return; }
+            e.SuppressKeyPress = !edit_panel.Enabled;
+            if (e.KeyData == Keys.R && Object_Button.Pushed && !(ActiveControl is TextBoxBase))
+            {
+                e.SuppressKeyPress = true;
+                if (rotateHeld) return;
+                rotateHeld = true;
+                if (строящийся_объект != null)
+                {
+                    строящийся_объект.angle0 += Math.PI;
+                    process_mouse(mouse_args, click: false);
+                }
+                else if (Objects_Instance_Box.SelectedIndex >= 0)
+                {
+                    var item = мир.объекты[Objects_Instance_Box.SelectedIndex];
+                    if (!renderPanel.ClientRectangle.Contains(renderPanel.PointToClient(Control.MousePosition))) return;
+                    var pivot = cursor_pos;
+                    var position = HalfTurn(item.position, pivot);
+                    double angle = WrapAngle(item.angle0 + Math.PI);
+                    DoRegisterAction(new ModelChange(delegate {
+                        var oldPosition = item.position;
+                        double oldAngle = item.angle0;
+                        objectGrid = null;
+                        item.angle0 = angle;
+                        item.position = position;
+                        position = oldPosition;
+                        angle = oldAngle;
+                    }));
+                }
+                return;
+            }
 			if (e.KeyCode == Keys.W && e.Control)
 			{
 				MyDirect3D.карта = !MyDirect3D.карта;
@@ -66,23 +127,23 @@ namespace Trancity
             }
             if (e.KeyCode == Keys.Escape)
             {
+                e.SuppressKeyPress = false;
+                e.Handled = true;
+                if (escapeHeld) return;
+                escapeHeld = true;
+                // Первое нажатие закрывает список, сохраняя режим и выделение.
+                if (CloseOpenList(this)) return;
+                ResetBuildKeys();
                 HandleEscapeKey();
                 return;
             }
-            // ★ Пункт 3: Enter — установить текущий строящийся объект/светофор/
-            //   сигнал/сплайн (то же, что ЛКМ).
-            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Return)
+            // Controls that treat Enter as an input key can bypass ProcessCmdKey.
+            if (e.KeyCode == Keys.Enter && _editorReady && !savingZip &&
+                (e.Modifiers == Keys.None || IsBuilding()) && TryBuildWithEnter(false))
             {
-                if (IsBuilding())
-                {
-                    var clickArgs = new MouseEventArgs(MouseButtons.Left, 1,
-                        mouse_args.X, mouse_args.Y, 0);
-                    process_mouse(clickArgs, click: true);
-                    e.SuppressKeyPress = true;
-                    return;
-                }
+                e.SuppressKeyPress = true;
+                return;
             }
-
             // ★ Пункт 2: Delete / Del — удалить выбранный элемент.
             if (e.KeyCode == Keys.Delete)
             {
@@ -92,10 +153,15 @@ namespace Trancity
                     return;
                 }
             }
-            if (e.KeyCode == Keys.Add && e.Control && MyDirect3D.масштаб < 50.0) MyDirect3D.масштаб += 1.0;
-			if (e.KeyCode == Keys.Subtract && e.Control && MyDirect3D.масштаб > 1.0) MyDirect3D.масштаб -= 1.0;
-			if (e.KeyCode == Keys.Menu) alt = true;
-			if (e.KeyCode == Keys.ShiftKey) shift = true;
+            if (e.Control && (e.KeyCode == Keys.Add || e.KeyCode == Keys.Subtract)) ChangeEditorZoom(e.KeyCode == Keys.Add);
+			if (e.KeyCode == Keys.Menu && строящиеся_провода != null)
+            {
+                e.SuppressKeyPress = false;
+                e.Handled = true;
+                RefreshWirePreview(true);
+                return;
+            }
+            if (e.KeyCode == Keys.ShiftKey) UpdatePlacementShift(true);
 			if (e.KeyCode == Keys.ControlKey) ctrl = true;
 			if (строящаяся_дорога != null && (строящаяся_дорога.кривая || строительство_дороги == Стадия_стоительства.Нет))
 			{
@@ -160,37 +226,18 @@ namespace Trancity
 					if (строительство_дороги == Стадия_стоительства.Второй_конец || строительство_дороги == Стадия_стоительства.Нет) строящаяся_дорога.высота[1] += 0.5;
 					process_mouse(mouse_args, click: false);
 				}
-				if (e.KeyCode == Keys.Escape && строительство_дороги != 0) строительство_дороги = Стадия_стоительства.Нет;
 			}
 			if (строящиеся_провода != null)
 			{
 				if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Z)
 				{
-					switch (строящиеся_провода.стадия)
-					{
-					case Стадия_стоительства.Нет:
-						строящиеся_провода.направление -= Math.PI / 36.0;
-						строящиеся_провода.направления[0] -= Math.PI / 36.0;
-						строящиеся_провода.направления[1] -= Math.PI / 36.0;
-						break;
-					case Стадия_стоительства.Второй_конец: строящиеся_провода.направления[1] -= Math.PI / 72.0; break;
-					case Стадия_стоительства.Первый_конец: строящиеся_провода.направления[0] -= Math.PI / 72.0; break;
-					}
-					process_mouse(mouse_args, click: false);
+					RotateWire(строящиеся_провода, -Math.PI / 36.0);
+                    process_mouse(mouse_args, click: false);
 				}
 				if (e.KeyCode == Keys.Up || e.KeyCode == Keys.A)
 				{
-					switch (строящиеся_провода.стадия)
-					{
-					case Стадия_стоительства.Нет:
-						строящиеся_провода.направление += Math.PI / 36.0;
-						строящиеся_провода.направления[0] += Math.PI / 36.0;
-						строящиеся_провода.направления[1] += Math.PI / 36.0;
-						break;
-					case Стадия_стоительства.Второй_конец: строящиеся_провода.направления[1] += Math.PI / 72.0; break;
-					case Стадия_стоительства.Первый_конец: строящиеся_провода.направления[0] += Math.PI / 72.0; break;
-					}
-					process_mouse(mouse_args, click: false);
+					RotateWire(строящиеся_провода, +Math.PI / 36.0);
+                    process_mouse(mouse_args, click: false);
 				}
                 if (e.KeyCode == Keys.Next || e.KeyCode == Keys.C)
                 {
@@ -213,69 +260,79 @@ namespace Trancity
 					if (строящиеся_провода.стадия == Стадия_стоительства.Второй_конец || строящиеся_провода.стадия == Стадия_стоительства.Нет) строящиеся_провода.высота[1] += 0.5;
 					process_mouse(mouse_args, click: false);
 				}
-				if (e.KeyCode == Keys.Escape && строящиеся_провода.стадия != 0) строящиеся_провода.стадия = Стадия_стоительства.Нет;
 			}
-			if (строящаяся_остановка != null && e.KeyCode == Keys.Escape)
-			{
-				ClearPendingAction();
-				строящаяся_остановка = null;
-				EnableControls(value: true);
-				return;
-			}
+
 			if (строящийся_сигнал_сигнальной_системы != null)
 			{
 				if (e.KeyCode == Keys.Left || e.KeyCode == Keys.X) { строящийся_сигнал_сигнальной_системы.положение.отклонение = Math.Round(строящийся_сигнал_сигнальной_системы.положение.отклонение + 0.2, 1); process_mouse(mouse_args, click: false); }
 				if (e.KeyCode == Keys.Right || e.KeyCode == Keys.S) { строящийся_сигнал_сигнальной_системы.положение.отклонение = Math.Round(строящийся_сигнал_сигнальной_системы.положение.отклонение - 0.2, 1); process_mouse(mouse_args, click: false); }
 				if (e.KeyCode == Keys.Up || e.KeyCode == Keys.D) { строящийся_сигнал_сигнальной_системы.положение.высота += 0.2; process_mouse(mouse_args, click: false); }
 				if (e.KeyCode == Keys.Down || e.KeyCode == Keys.C) { строящийся_сигнал_сигнальной_системы.положение.высота = Math.Max(строящийся_сигнал_сигнальной_системы.положение.высота - 0.2, 0.0); process_mouse(mouse_args, click: false); }
-				if (e.KeyCode == Keys.Escape) { ClearPendingAction(); строящийся_сигнал_сигнальной_системы = null; EnableControls(value: true); return; }
 			}
-			if (строящийся_элемент_сигнальной_системы != null && e.KeyCode == Keys.Escape) { ClearPendingAction(); строящийся_элемент_сигнальной_системы = null; EnableControls(value: true); return; }
 			if (строящийся_светофор != null)
 			{
 				if (e.KeyCode == Keys.Left || e.KeyCode == Keys.X) { строящийся_светофор.положение.отклонение += 0.2; process_mouse(mouse_args, click: false); }
 				if (e.KeyCode == Keys.Right || e.KeyCode == Keys.S) { строящийся_светофор.положение.отклонение -= 0.2; process_mouse(mouse_args, click: false); }
 				if (e.KeyCode == Keys.Up || e.KeyCode == Keys.D) { строящийся_светофор.положение.высота += 0.2; process_mouse(mouse_args, click: false); }
 				if (e.KeyCode == Keys.Down || e.KeyCode == Keys.C) { строящийся_светофор.положение.высота = Math.Max(строящийся_светофор.положение.высота - 0.2, 0.0); process_mouse(mouse_args, click: false); }
-				if (e.KeyCode == Keys.Escape) { ClearPendingAction(); строящийся_светофор = null; EnableControls(value: true); return; }
 			}
-			if (строящийся_светофорный_сигнал != null && e.KeyCode == Keys.Escape) { ClearPendingAction(); строящийся_светофорный_сигнал = null; EnableControls(value: true); return; }
 			if (строящийся_объект != null)
 			{
 				switch (e.KeyCode)
 				{
-				case Keys.Z: строящийся_объект.angle0 -= Math.PI / 36.0; break;
+
+                    case Keys.Z: строящийся_объект.angle0 -= Math.PI / 36.0; break;
 				case Keys.A: строящийся_объект.angle0 += Math.PI / 36.0; break;
 				case Keys.D: строящийся_объект.height0 += 0.5; break;
 				case Keys.C: строящийся_объект.height0 = Math.Max(строящийся_объект.height0 - 0.5, 0.0); break;
-				case Keys.Escape: строящийся_объект = null; ClearPendingAction(); EnableControls(value: true); return;
 				}
 				if (строящийся_объект.angle0 > Math.PI) строящийся_объект.angle0 -= Math.PI * 2.0;
 				else if (строящийся_объект.angle0 < -Math.PI) строящийся_объект.angle0 += Math.PI * 2.0;
 			}
-			if (e.KeyCode != Keys.Z || !Route_Button.Pushed || Route_Box.SelectedIndex < 0 || Route_Runs_Box.SelectedIndex < 0) return;
+            if (e.KeyData != Keys.Z || !Route_Button.Pushed || Route_Box.SelectedIndex < 0 || Route_Runs_Box.SelectedIndex < 0) return;
 			Trip trip = выбранный_рейс;
 			System.Collections.Generic.List<Road> list = new System.Collections.Generic.List<Road>(trip.pathes);
 			if (list.Count <= 0) return;
-			while (list[list.Count - 1].следующиеДороги.Length == 1)
-			{
-				list.Add(list[list.Count - 1].следующиеДороги[0]);
-				if (list[list.Count - 1] == trip.дорога_прибытия) break;
-			}
-			trip.pathes = list.ToArray();
-			игрок.cameraPosition.XZPoint = trip.дорога_прибытия.концы[1];
-			Route_Runs_ToParkIndex_UpDown.Maximum = выбранный_рейс.pathes.Length;
-			ОбновитьРаскрашенныеСплайны();
-			modified = true;
+            var used = new System.Collections.Generic.Dictionary<Road, bool>();
+            foreach (Road road in list) if (road != null) used[road] = true;
+            while (list[list.Count - 1]?.следующиеДороги?.Length == 1)
+            {
+                Road next = list[list.Count - 1].следующиеДороги[0];
+                if (next == null || used.ContainsKey(next) ||
+                    !IsRoadCompatibleWithTransport(next, выбранный_маршрут.typeOfTransport)) break;
+                used.Add(next, true);
+                list.Add(next);
+            }
+            if (list.Count == trip.pathes.Length) return;
+            ChangeTripPath(trip, list.ToArray());
+            игрок.cameraPosition.XZPoint = trip.дорога_прибытия.концы[1];
 		}
 
 		private void Editor_Form_KeyUp(object sender, KeyEventArgs e)
 		{
 			e.SuppressKeyPress = false;
-			if (e.KeyCode == Keys.Menu) alt = false;
-			if (e.KeyCode == Keys.ShiftKey) shift = false;
+            if (e.KeyCode == Keys.R) rotateHeld = false;
+            if (e.KeyCode == Keys.Escape) escapeHeld = false;
+            if (e.KeyCode == Keys.Menu) RefreshWirePreview(false);
+            if (e.KeyCode == Keys.ShiftKey) UpdatePlacementShift(false);
 			if (e.KeyCode == Keys.ControlKey) ctrl = false;
 		}
+
+        private void UpdatePlacementShift(bool down)
+        {
+            if (shift == down) return;
+            shift = down;
+            if (строящийся_объект != null && mouse_args != null)
+                process_mouse(mouse_args, click: false);
+        }
+
+        private void RefreshWirePreview(bool down)
+        {
+            var line = строящиеся_провода;
+            if (line == null || line.стадия != Стадия_стоительства.Нет) return;
+            line.ReversePreview(down);
+            if (mouse_args != null) process_mouse(mouse_args, click: false);
+        }
 
         // Splash-форма для редактора
         private Form _editorSplash;
@@ -350,7 +407,7 @@ namespace Trancity
                     using (var font = new System.Drawing.Font("Verdana", 22f, System.Drawing.FontStyle.Bold))
                     using (var brush = new System.Drawing.SolidBrush(System.Drawing.Color.White))
                     {
-                        g.DrawString("Transedit\nЗагрузка...", font, brush,
+                        g.DrawString(Localization.Ui("Splash", "Transedit\nЗагрузка...", "Transedit\nLoading..."), font, brush,
                                      _editorSplash.ClientRectangle, sf);
                     }
                 }
@@ -472,7 +529,7 @@ namespace Trancity
 
                 if (!MyDirect3D.InitializeWOpt(renderPanel, deviceOptions))
                 {
-                    MessageBox.Show("Could not initialize Direct3D.", "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+                    MessageBox.Show(Localization.Ui("DeviceError", "Не удалось запустить Direct3D.", "Could not initialize Direct3D."), "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Hand);
                     Close();
                     return;
                 }
@@ -524,7 +581,7 @@ namespace Trancity
 
                 edit_panel.VisibleChanged += (s, ev) => RefreshPanelSize(this, EventArgs.Empty);
                 narad_panel.VisibleChanged += (s, ev) => RefreshPanelSize(this, EventArgs.Empty);
-                Sizable_Panel.SizeChanged += (s, ev) => RefreshPanelSize(this, EventArgs.Empty);
+                Resize += EditorWindowResize;
 
                 string startDir = System.IO.Path.Combine(Application.StartupPath, "Cities");
                 try
@@ -552,152 +609,126 @@ namespace Trancity
             catch (Exception ex)
             {
                 Logger.Log("Editor_Form_Load.FATAL", "Критическая ошибка при загрузке формы:\n" + ex.ToString());
-                MessageBox.Show(this, "Ошибка при загрузке редактора:\n" + ex.Message, "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, Localization.Ui("EditorError", "Ошибка при загрузке редактора:\n", "Could not load the editor:\n") + ex.Message, "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Close();
             }
         }
 
+        private bool escapeHeld, rotateHeld;
+
         private void HandleEscapeKey()
         {
-            // 1. Строящееся — отменяем и выходим.
             _lastWireValid = false;
             _curveAnchorSet = false;
             if (строящиеся_провода != null)
             {
-                try { ClearPendingAction(); } catch { _pendingAction = null; }
-                _lastWireValid = false;
-                _curveAnchorSet = false;
-                _wireSnapActive = false;
+                if (_pendingAction != null) ClearPendingAction();
                 строящиеся_провода = null;
-
-                // Если мы в Draw — вернуть в Troll_Edit через тот же путь.
                 if (Troll_lines_Button.Pushed && Troll_lines_Draw_Button.Pushed)
-                {
                     toolBar_ButtonClick(this, new ToolBarButtonClickEventArgs(Troll_lines_Edit_Button));
-                }
                 return;
             }
-            _lastWireValid = false;
-            _curveAnchorSet = false;
+
+            bool buildingRoad = Rail_Button.Pushed && (Rail_Build_Direct_Button.Pushed ||
+                Rail_Build_Curve_Button.Pushed || Rail_Build_попутки_Button.Pushed || Rail_Build_встречки_Button.Pushed);
             if (строящаяся_дорога != null)
             {
                 if (строящаяся_дорога.концы != null && строящаяся_дорога.концы.Length > 0)
                     _lastSplineStart = строящаяся_дорога.концы[0];
-
                 строительство_дороги = Стадия_стоительства.Нет;
-                _activeSnap = ActiveSnapKind.None;
-                _candidateSnap = ActiveSnapKind.None;
-                _curveAnchorSet = false;
+                _activeSnap = _candidateSnap = ActiveSnapKind.None;
                 строящаяся_дорога = null;
                 EnableControls(true);
-                edit_panel.Enabled = true;
-
-                // Если мы в подрежиме Direct/Curve — вернуть в Rail_Edit через
-                // тот же путь, что и клик по кнопке. Он сам всё сделает:
-                // сбросит Pushed, обновит иконки и включит ComboBox'ы.
-                if (Rail_Button.Pushed &&
-                    (Rail_Build_Direct_Button.Pushed || Rail_Build_Curve_Button.Pushed ||
-                     Rail_Build_попутки_Button.Pushed || Rail_Build_встречки_Button.Pushed))
-                {
-                    toolBar_ButtonClick(this, new ToolBarButtonClickEventArgs(Rail_Edit_Button));
-                }
+                if (buildingRoad) toolBar_ButtonClick(this, new ToolBarButtonClickEventArgs(Rail_Edit_Button));
                 return;
             }
-
-            if (строящаяся_остановка != null) { if (_pendingAction != null) try { ClearPendingAction(); } catch { _pendingAction = null; } строящаяся_остановка = null; EnableControls(true); edit_panel.Enabled = true; return; }
-            if (строящийся_объект != null) { if (_pendingAction != null) try { ClearPendingAction(); } catch { _pendingAction = null; } строящийся_объект = null; EnableControls(true); edit_panel.Enabled = true; return; }
-            if (строящийся_светофор != null) { if (_pendingAction != null) try { ClearPendingAction(); } catch { _pendingAction = null; } строящийся_светофор = null; EnableControls(true); edit_panel.Enabled = true; return; }
-            if (строящийся_светофорный_сигнал != null) { if (_pendingAction != null) try { ClearPendingAction(); } catch { _pendingAction = null; } строящийся_светофорный_сигнал = null; EnableControls(true); edit_panel.Enabled = true; return; }
-            if (строящийся_сигнал_сигнальной_системы != null) { if (_pendingAction != null) try { ClearPendingAction(); } catch { _pendingAction = null; } строящийся_сигнал_сигнальной_системы = null; EnableControls(true); edit_panel.Enabled = true; return; }
-            if (строящийся_элемент_сигнальной_системы != null) { if (_pendingAction != null) try { ClearPendingAction(); } catch { _pendingAction = null; } строящийся_элемент_сигнальной_системы = null; EnableControls(true); edit_panel.Enabled = true; return; }
-
-            // 2. Снимаем выделение со всех ComboBox'ов за один Esc.
-            bool anythingSelected =
-              Objects_Instance_Box.SelectedIndex >= 0 ||
-              Splines_Instance_Box.SelectedIndex >= 0 ||
-              Stops_Box.SelectedIndex >= 0 ||
-              Park_Box.SelectedIndex >= 0 ||
-              Route_Box.SelectedIndex >= 0 ||
-              Route_Runs_Box.SelectedIndex >= 0 ||
-              Narad_Box.SelectedIndex >= 0 ||
-              Narad_Runs_Box.SelectedIndex >= 0 ||
-              Signals_Box.SelectedIndex >= 0 ||
-              Signals_Element_Box.SelectedIndex >= 0 ||
-              Svetofor_Box.SelectedIndex >= 0 ||
-              Svetofor_Element_Box.SelectedIndex >= 0;
-
-            if (anythingSelected)
+            if (_pendingAction != null || строящаяся_остановка != null || строящийся_объект != null ||
+                строящийся_светофор != null || строящийся_светофорный_сигнал != null ||
+                строящийся_сигнал_сигнальной_системы != null || строящийся_элемент_сигнальной_системы != null)
             {
-                Objects_Instance_Box.SelectedIndex = -1;
-                Splines_Instance_Box.SelectedIndex = -1;
-                Stops_Box.SelectedIndex = -1;
-                Park_Box.SelectedIndex = -1;
-                Route_Box.SelectedIndex = -1;
-                Route_Runs_Box.SelectedIndex = -1;
-                Narad_Box.SelectedIndex = -1;
-                Narad_Runs_Box.SelectedIndex = -1;
-                Signals_Box.SelectedIndex = -1;
-                Signals_Element_Box.SelectedIndex = -1;
-                Svetofor_Box.SelectedIndex = -1;
-                Svetofor_Element_Box.SelectedIndex = -1;
+                if (_pendingAction != null) ClearPendingAction();
+                строящаяся_остановка = null;
+                строящийся_объект = null;
+                строящийся_светофор = null;
+                строящийся_светофорный_сигнал = null;
+                строящийся_сигнал_сигнальной_системы = null;
+                строящийся_элемент_сигнальной_системы = null;
+                EnableControls(true);
+                return;
+            }
 
-                UpdateToolBarIcons();     // ← ОБЯЗАТЕЛЬНО
-                return;
-            }
-            if (Troll_lines_Button.Pushed)
+            // Снятие выделения — отдельный шаг перед выходом из режима.
+            bool selected = false;
+            foreach (ComboBox box in new ComboBox[] { Objects_Instance_Box, Splines_Instance_Box,
+                Stops_Box, Park_Box, Route_Box, Route_Runs_Box, Narad_Box, Narad_Runs_Box,
+                Signals_Box, Signals_Element_Box, Svetofor_Box, Svetofor_Element_Box })
             {
-                toolBar_ButtonClick(this, new ToolBarButtonClickEventArgs(Edit_Button));
-                return;
+                if (box.SelectedIndex < 0) continue;
+                box.SelectedIndex = -1;
+                selected = true;
             }
-            // 3. Сплайны: сначала выйти из режима постройки в режим редактирования.
-            if (Rail_Button.Pushed &&
-    (Rail_Build_Direct_Button.Pushed || Rail_Build_Curve_Button.Pushed ||
-     Rail_Build_попутки_Button.Pushed || Rail_Build_встречки_Button.Pushed))
+            if (selected) { UpdateToolBarIcons(); return; }
+            if (buildingRoad)
             {
                 toolBar_ButtonClick(this, new ToolBarButtonClickEventArgs(Rail_Edit_Button));
                 return;
             }
-
-            // 4. Любая открытая вкладка тула — возвращаемся в Edit_Button.
-            if (Rail_Button.Pushed || Troll_lines_Button.Pushed || Stops_Button.Pushed ||
+            if (!Edit_Button.Pushed || Rail_Button.Pushed || Troll_lines_Button.Pushed || Stops_Button.Pushed ||
                 Park_Button.Pushed || Route_Button.Pushed || Signals_Button.Pushed ||
                 Svetofor_Button.Pushed || Object_Button.Pushed)
             {
                 toolBar_ButtonClick(this, new ToolBarButtonClickEventArgs(Edit_Button));
+                return;
             }
 
-            // 5. Ничего не строим, ничего не выбрано, все вкладки закрыты —
-            //    сбрасываем масштаб к стандартному.
-            const double Масштаб_по_умолчанию = 10.0;
-
-            if (MyDirect3D.масштаб != Масштаб_по_умолчанию
-                || MyDirect3D.карта)
+            if (игрок == null || мир == null) return;
+            // Esc меняет только масштаб, сохраняя позицию камеры.
+            игрок.cameraPositionChange = Double3DPoint.Zero;
+            MyDirect3D.масштаб = 10.0;
+            if (MyDirect3D.карта)
             {
-                MyDirect3D.масштаб = Масштаб_по_умолчанию;
                 MyDirect3D.карта = false;
-
-                // Рельсы кэшируют матрицы по режиму карты — сбрасываем, как в Ctrl+W.
-                foreach (Road дорога in мир.ВсеДороги)
-                {
-                    if (дорога is Рельс)
-                        ((Рельс)дорога).InvalidateMatrixCache();
-                }
-
-                UpdateStatusBar();
+                foreach (Road road in мир.ВсеДороги)
+                    if (road is Рельс rail) rail.InvalidateMatrixCache();
             }
+            UpdateStatusBar();
         }
 
         private void EditorDeactivate(object sender, EventArgs e)
         {
+            ResetBuildKeys();
+            escapeHeld = rotateHeld = shift = false;
             // ★ Не останавливаем рендер, пока открыты дочерние формы (StopListForm и т.п.):
             //   иначе телепорт по двойному клику не видно, пока не кликнешь обратно в редактор.
             //   OwnedForms заполняется автоматически, когда форма открыта через Show(this).
             if (OwnedForms != null && OwnedForms.Length > 0) return;
-            Refresh_Timer.Enabled = false;
+            if (WindowState == FormWindowState.Minimized) Refresh_Timer.Stop();
+            else Refresh_Timer.Interval = 250; // Видимое неактивное окно тоже должно перерисовываться.
+        }
+
+        private bool wasMinimized;
+
+        private void EditorWindowResize(object sender, EventArgs e)
+        {
+            if (WindowState == FormWindowState.Minimized)
+            {
+                wasMinimized = true;
+                Refresh_Timer.Stop();
+                return;
+            }
+            RefreshPanelSize(sender, e);
+            if (!wasMinimized) return;
+            wasMinimized = false;
+            Refresh_Timer.Interval = 30;
+            renderPanel.Invalidate();
+            Refresh_Timer.Start();
         }
 
         private void EditorActivated(object sender, EventArgs e)
         {
+            if (WindowState == FormWindowState.Minimized) return;
+            Refresh_Timer.Interval = 30;
+            if (_editorReady) RefreshPanelSize(sender, e);
             if (!Refresh_Timer.Enabled) Refresh_Timer.Enabled = true;
         }
 
@@ -706,6 +737,7 @@ namespace Trancity
 			double num = 0.0;
 			Road road = null;
 			Road[] всеДороги = мир.ВсеДороги;
+
 			foreach (Road road2 in всеДороги)
 			{
 				if (road2.кривая && (num == 0.0 || road2.АбсолютныйРадиус < num)) { road = road2; num = road2.АбсолютныйРадиус; }
@@ -723,9 +755,10 @@ namespace Trancity
 			int num = 0;
 			int num2 = 0;
 			Road[] всеДороги = мир.ВсеДороги;
+            MapGrid.Connect(всеДороги);
 			foreach (Road road in всеДороги)
 			{
-				road.ОбновитьСледующиеДороги(мир.ВсеДороги);
+				
 				if (road.предыдущиеДороги.Length == 0) { num++; игрок.cameraPosition.XZPoint = road.концы[0]; }
 				if (road.следующиеДороги.Length == 0) { num2++; игрок.cameraPosition.XZPoint = road.концы[1]; }
 			}
@@ -783,12 +816,7 @@ namespace Trancity
             // ★ Обновляем связи один раз, чтобы MatricesCount для рельсов
             //   посчитал правильное число сегментов (стрелки зависят от соседей).
             Road[] all = мир.ВсеДороги;
-            foreach (Road r in all)
-            {
-                if (r == null) continue;
-                Road[] snapArray = (r is Рельс) ? мир.Рельсы : мир.Дороги;
-                try { r.ОбновитьСледующиеДороги(snapArray); } catch { }
-            }
+            MapGrid.Connect(all);
 
             _prewarmRoads = all;
             _prewarmIndex = 0;
@@ -833,11 +861,14 @@ namespace Trancity
 
         private void Refresh_Timer_Tick(object sender, EventArgs e)
         {
-            if(!Refresh_Timer.Enabled) return;
+            if (!Refresh_Timer.Enabled || savingZip || WindowState == FormWindowState.Minimized) return;
+            // После потери Direct3D Present может пропускать кадры без исключения.
+            // Проверяем до BeginScene, пока таймер ещё включён для повторной попытки.
+            if (MyDirect3D.device != null && !MyDirect3D.EnsureDeviceReady()) return;
 
             // ★ Прогрев кэша матриц: обрабатываем N объектов за тик.
             //   Так большая карта перестаёт «дёргаться» при первом пролёте.
-            PrewarmStep();
+            if (!loadingCity) PrewarmStep();
 
             // --- Пока мир не готов, рисуем splash вместо сцены. ---
             if (мир == null || игра == null || игроки == null || MyDirect3D.device == null)
@@ -867,7 +898,7 @@ namespace Trancity
                 // (Control.MousePosition), а не из последнего MouseMove. Иначе при уходе
                 // курсора за пределы renderPanel (правая панель, тулбар, край окна)
                 // события перестают приходить и сплайн "зависает".
-                if (_editorReady && IsBuilding())
+                if (!loadingCity && _editorReady && ContainsFocus && IsBuilding())
                 {
                     try { process_mouse(mouse_args, click: false); }
                     catch (Exception ex) { Logger.Log("Editor.Refresh_Timer_Tick.pm", ex.ToString()); }
@@ -879,10 +910,18 @@ namespace Trancity
                 MyDirect3D.ResetViewports(игроки.Length);
                 MyDirect3D.SetViewport(-1);
                 MyDirect3D.device.Clear(ClearFlags.ZBuffer | ClearFlags.Target, 0, 1f, 0);
-
+            UpdateObjectHighlight();
+            игра.EditorLight = loadingCity ? null : selectedSignal as Светофор;
                 // ★ Включаем PreviewMode — все меши, попавшие в очередь Render(),
                 //   отрисуются поверх сцены с отключённым Z-тестом. Тогда существующие
                 //   дороги не будут «прогрызать» превью в точке привязки.
+                if (loadingCity)
+                {
+                    // Карта появляется по мере загрузки. Превью и выделение ещё относятся к прежней карте.
+                    игра.Render();
+                    gameRendered = true;
+                    return;
+                }
                 MeshObject.PreviewMode = true;
                 try
                 {
@@ -923,14 +962,6 @@ namespace Trancity
                         }
                         строящаяся_дорога.Render();
                     }
-                    else if (строящиеся_провода != null)
-                    {
-                        int num = ((строящиеся_провода.стадия == Стадия_стоительства.Второй_конец)
-                                   ? строящиеся_провода.провода.Length
-                                   : (строящиеся_провода.провода.Length / 2));
-                        for (int i = 0; i < num; i++)
-                            строящиеся_провода.провода[i].Render();
-                    }
                     else if (строящаяся_остановка != null) строящаяся_остановка.Render();
                     else if (строящийся_объект != null) строящийся_объект.Render();
                     else if (строящийся_светофор != null) строящийся_светофор.Render();
@@ -959,7 +990,6 @@ namespace Trancity
                     && !(Troll_lines_Button.Pushed && Troll_lines_Draw_Button.Pushed))
                 {
                     try { ClearPendingAction(); } catch { _pendingAction = null; }
-                    _wireSnapActive = false;
                     строящиеся_провода = null;
                 }
                 if (строящаяся_остановка != null && !Stops_Button.Pushed)
@@ -1000,6 +1030,10 @@ namespace Trancity
                 }
 
                 // RenderMeshesA() уже вызывается внутри Game.Render() — здесь дублировать не нужно.
+                if (строящиеся_провода == null) игра.RenderWirePreview = null;
+                else if (игра.RenderWirePreview == null) игра.RenderWirePreview = DrawWirePreview;
+                if (!Signals_Button.Pushed) игра.RenderEditorContacts = null;
+                else if (игра.RenderEditorContacts == null) игра.RenderEditorContacts = RenderSignalContacts;
                 игра.Render();          // Game.Render() сам вызывает EndScene в конце
                 gameRendered = true;
             }
@@ -1034,8 +1068,94 @@ namespace Trancity
                 }
                 Refresh_Timer.Enabled = true;
                 if (time_color > 0.0) time_color -= (double)Refresh_Timer.Interval / 500.0;
-                if (time_color <= 0.0 && раскрашены_рельсы) { time_color = 0.0; ОбновитьРаскрашенныеСплайны(); }
+                if (!loadingCity && time_color <= 0.0 && раскрашены_рельсы) { time_color = 0.0; ОбновитьРаскрашенныеСплайны(); }
             }
+        }
+
+        private void DrawWirePreview()
+        {
+            var line = строящиеся_провода;
+            if (line == null || loadingCity) return;
+            int count = line.провода.Length / 2;
+            MeshObject.PreviewMode = true;
+            try
+            {
+                if (line.стадия == Стадия_стоительства.Второй_конец)
+                    for (int i = count; i < line.провода.Length; i++) line.провода[i].Render();
+                for (int i = 0; i < count; i++)
+                {
+                    line.провода[i].color = 0x003CFF;
+                    line.провода[i].Render();
+                }
+            }
+            finally { MeshObject.PreviewMode = false; }
+            MeshObject.RenderList();
+            MeshObject.RenderListA();
+        }
+
+        private bool TryBuildWithEnter(bool repeat)
+        {
+            if (мир == null || ActiveControl is TextBoxBase || ActiveControl is UpDownBase ||
+                ActiveControl is ComboBox combo && (combo.DroppedDown || combo.DropDownStyle != ComboBoxStyle.DropDownList))
+                return false;
+
+            if (modelKey && Troll_lines_Button.Pushed && строящиеся_провода != null &&
+                !(строящиеся_провода is Строящиеся_трамвайные_провода))
+            {
+                // Never discard a fixed endpoint when changing wire type.
+                if (!repeat && строящиеся_провода.стадия == Стадия_стоительства.Нет)
+                {
+                    Troll_lines_Flag_Button.Pushed = true;
+                    toolBar_ButtonClick(toolBar, new ToolBarButtonClickEventArgs(Troll_lines_Flag_Button));
+                }
+                return true;
+            }
+            if (modelKey && строящаяся_дорога != null && !Rail_Build_Curve_Button.Pushed &&
+                строительство_дороги == Стадия_стоительства.Нет)
+            {
+                if (!repeat)
+                {
+                    Rail_Build_Direct_Button.Pushed = false;
+                    Rail_Build_Curve_Button.Pushed = lastSplineWasCurve = true;
+                    UpdateToolBarIcons();
+                }
+                return true;
+            }
+            if (IsBuilding())
+            {
+                if (!repeat)
+                    PlaceWithEnter();
+                return true;
+            }
+            if (_pendingAction != null || !edit_panel.Enabled || ActiveControl is ButtonBase) return false;
+
+            ToolBarButton tool = null;
+            Button add = null;
+            if (Rail_Button.Pushed)
+                tool = (modelKey || lastSplineWasCurve || Rail_Build_Curve_Button.Pushed) ? Rail_Build_Curve_Button : Rail_Build_Direct_Button;
+            else if (Troll_lines_Button.Pushed)
+                tool = Troll_lines_Draw_Button;
+            else if (Object_Button.Pushed && Objects_Box.SelectedIndex >= 0)
+                add = Objects_Add_Button;
+            else if (Stops_Button.Pushed && Stops_Model_Box.SelectedIndex >= 0)
+                add = Stops_Add_Button;
+            else if (Svetofor_Button.Pushed && Svetofor_Box.SelectedIndex >= 0)
+                add = Svetofor_Model_Box.SelectedIndex >= 0 ? Svetofor_Svetofor_Add_Button : Svetofor_Signal_Add_Button;
+            else if (Signals_Button.Pushed && Signals_Box.SelectedIndex >= 0)
+                add = Signals_Model_Box.SelectedIndex >= 0 ? Signals_Element_AddSignal_Button : Signals_Element_AddContact_Button;
+
+            if (tool != null && tool.Visible && tool.Enabled && toolBar.Enabled)
+            {
+                if (!repeat)
+                {
+                    if (tool == Troll_lines_Draw_Button) Troll_lines_Flag_Button.Pushed = modelKey || lastWireWasTram;
+                    toolBar_ButtonClick(toolBar, new ToolBarButtonClickEventArgs(tool));
+                }
+                return true;
+            }
+            if (add == null || !add.Visible || !add.Enabled) return false;
+            if (!repeat) add.PerformClick();
+            return true;
         }
 
         private bool IsBuilding()
@@ -1119,16 +1239,15 @@ namespace Trancity
             modified = true;
 
             MessageBox.Show(this,
-                $"Обработано остановок: {мир.остановки.Count}\n" +
-                $"На рельсах (трамвай):    {railCount}\n" +
-                $"На дорогах (трол.+авт.): {roadCount}\n" +
-                $"Изменено:                {changed}",
+                string.Format(Localization.Ui("StopSummary", "Обработано остановок: {0}\nНа рельсах (трамвай): {1}\nНа дорогах (троллейбус и автобус): {2}\nИзменено: {3}", "Stops processed: {0}\nOn tracks (tram): {1}\nOn roads (trolleybus and bus): {2}\nChanged: {3}"), мир.остановки.Count, railCount, roadCount, changed),
                 "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void RefreshPanelSize(object sender, EventArgs e)
         {
-            if (Sizable_Panel == null || renderPanel == null) return;
+            if (Sizable_Panel == null || renderPanel == null || WindowState == FormWindowState.Minimized ||
+                ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
+
 
             int editWidth = (edit_panel != null && edit_panel.Visible) ? edit_panel.Width : 0;
             int naradWidth = (narad_panel != null && narad_panel.Visible) ? narad_panel.Width : 0;

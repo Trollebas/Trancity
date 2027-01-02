@@ -6,6 +6,8 @@ namespace Trancity
 {
 	public partial class Editor
 	{
+		// Завершённое действие сразу попадает в историю. Для операций, которым
+		// ещё нужна точка на карте, используется RegisterPendingAction.
 		private void DoRegisterAction(EditorAction action)
 		{
 			if (action == null)
@@ -69,6 +71,10 @@ namespace Trancity
             UpdateUndoRedoState();
         }
 
+        // doNow означает, что предварительный результат уже нужен на карте.
+        // До подтверждения действие хранится отдельно от истории. DoPendingAction
+        // добавляет его в историю без повторного Do, а ClearPendingAction откатывает
+        // только применённый результат. Так отмена размещения сохраняет стек повтора.
         private void RegisterPendingAction(EditorAction action, bool doNow = false)
 		{
 			if (_pendingAction != null)

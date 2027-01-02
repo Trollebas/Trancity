@@ -1,3 +1,4 @@
+using Engine;
 using Common;
 using System;
 using System.Windows.Forms;
@@ -15,7 +16,7 @@ namespace Trancity
     строящаяся_остановка = new Stop(
         Stops_Model_Box.Items[Stops_Model_Box.SelectedIndex].ToString(),
         new TypeOfTransport(0),
-        "Остановка",
+        Localization.Ui("DefaultStop", "Остановка", "Stop"),
         first,
         0.0);
 
@@ -49,6 +50,8 @@ namespace Trancity
 		{
 			bool flag = Stops_Box.SelectedIndex >= 0;
 			Stops_Remove_Button.Enabled = flag;
+            changeStop.Enabled = flag;
+            if (!flag) stopTip.SetToolTip(Stops_Box, null);
 			Stops_Name_label.Enabled = flag;
 			Stops_Name_Box.Enabled = flag;
 			Stops_Name_Box.Text = string.Empty;
@@ -63,6 +66,8 @@ namespace Trancity
 			if (flag)
 			{
 				Stop stop = мир.остановки[Stops_Box.SelectedIndex];
+                SelectModel(Stops_Model_Box, stop.model);
+                stopTip.SetToolTip(Stops_Box, StopCaption(stop));
 				Stops_Name_Box.Text = stop.название;
 				TramwayBox.Checked = stop.typeOfTransport[0];
 				TrolleybusBox.Checked = stop.typeOfTransport[1];
@@ -76,7 +81,12 @@ namespace Trancity
 			if (selectedIndex >= 0)
 			{
 				мир.остановки[selectedIndex].название = Stops_Name_Box.Text;
-				Stops_Box.Items[selectedIndex] = Stops_Name_Box.Text;
+				Stops_Box.SelectedIndex = -1;
+                string caption = StopCaption(мир.остановки[selectedIndex]);
+                Stops_Box.Items[selectedIndex] = caption;
+
+
+                Stops_Box.SelectedIndex = selectedIndex;
 				Stops_Name_Box.Modified = false;
 				modified = true;
 			}
@@ -109,12 +119,19 @@ namespace Trancity
 			}
 		}
 
-		private void Stops_ShowLocation_Button_Click(object sender, EventArgs e)
+		private void CenterStop(Stop stop)
+        {
+            if (stop?.road == null) return;
+            var matrix = stop.GetMatrix(0);
+            CenterOn(stop.serviceStop ? stop.road.НайтиКоординаты(stop.distance, 0.0) : new DoublePoint(matrix.M41, matrix.M43));
+        }
+
+        private void Stops_ShowLocation_Button_Click(object sender, EventArgs e)
 		{
 			int selectedIndex = Stops_Box.SelectedIndex;
 			if (selectedIndex >= 0)
 			{
-				игрок.cameraPosition.XZPoint = мир.остановки[selectedIndex].road.НайтиКоординаты(мир.остановки[selectedIndex].distance, 0.0);
+				CenterStop(мир.остановки[selectedIndex]);
 			}
 		}
 
@@ -124,6 +141,7 @@ namespace Trancity
 			if (selectedIndex >= 0)
 			{
 				мир.остановки[selectedIndex].typeOfTransport[0] = TramwayBox.Checked;
+                modified = true;
 				TrolleybusBox.Checked = мир.остановки[selectedIndex].typeOfTransport[1];
 				BusBox.Checked = мир.остановки[selectedIndex].typeOfTransport[2];
 			}
@@ -135,6 +153,7 @@ namespace Trancity
 			if (selectedIndex >= 0)
 			{
 				мир.остановки[selectedIndex].typeOfTransport[1] = TrolleybusBox.Checked;
+                modified = true;
 				TramwayBox.Checked = мир.остановки[selectedIndex].typeOfTransport[0];
 				BusBox.Checked = мир.остановки[selectedIndex].typeOfTransport[2];
 			}
@@ -146,6 +165,7 @@ namespace Trancity
 			if (selectedIndex >= 0)
 			{
 				мир.остановки[selectedIndex].typeOfTransport[2] = BusBox.Checked;
+                modified = true;
 				TramwayBox.Checked = мир.остановки[selectedIndex].typeOfTransport[0];
 				TrolleybusBox.Checked = мир.остановки[selectedIndex].typeOfTransport[1];
 			}
@@ -172,8 +192,7 @@ namespace Trancity
                 if (st == null || st.road == null) return;
                 if (игрок == null || игрок.cameraPosition == null) return;
 
-                игрок.cameraPosition.XZPoint =
-                    st.road.НайтиКоординаты(st.distance, 0.0);
+                CenterStop(st);
             };
 
             // ★ Форма немодальная — по закрытию решаем, применять ли изменения.

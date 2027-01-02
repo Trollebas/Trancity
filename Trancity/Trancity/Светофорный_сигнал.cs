@@ -2,7 +2,30 @@ namespace Trancity
 {
 	public class Светофорный_сигнал
 	{
-		private Road froad;
+        internal Светофорная_система SystemOwner;
+
+        internal double StopPosition(Road approach)
+        {
+            double line = расстояние;
+            if (SystemOwner == null) return line;
+            foreach (var light in SystemOwner.светофоры)
+            {
+                if (light == null) continue;
+                var point = light.положение;
+                double along = point.расстояние;
+                if (point.Дорога != approach)
+                {
+                    if (point.Дорога == null || point.Дорога.следующиеДороги == null ||
+                        System.Array.IndexOf(point.Дорога.следующиеДороги, approach) < 0) continue;
+                    along -= point.Дорога.Длина;
+                }
+                // Не переносим стоп-линию к светофору другого перекрёстка.
+                if (along <= расстояние && along >= расстояние - 15)
+                    line = System.Math.Min(line, along);
+            }
+            return line;
+        }
+        private Road froad;
 
 		public double расстояние;
 

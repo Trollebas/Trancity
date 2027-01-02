@@ -143,9 +143,29 @@ namespace Trancity
 			}
 		}
 
-		public void ОбновитьКартинку()
+		internal Stop PrepareModel(string next)
+        {
+            var temp = new Stop(next, typeOfTransport, null, distance);
+            temp.название = название;
+            temp._маршруты = _маршруты;
+            temp._расписания = _расписания;
+            temp.CreateMesh();
+            if (temp.HasEditorMesh && !serviceStop) temp.ОбновитьКартинку();
+            return temp;
+        }
+
+        internal void SwapModel(Stop temp)
+        {
+            SwapGeometry(temp);
+            SwapField(ref name, ref temp.name);
+            SwapField(ref model, ref temp.model);
+            _cacheSignature = int.MinValue;
+        }
+
+        public void ОбновитьКартинку()
 		{
-			string text = model.FindStringArg("tram_tex", string.Empty);
+			if (model == null || _meshTextureFilenames == null) return;
+            string text = model.FindStringArg("tram_tex", string.Empty);
 			string text2 = "";
 			if (typeOfTransport[1]) text2 = model.FindStringArg("trol_tex", string.Empty);
 			if (typeOfTransport[2]) text2 = model.FindStringArg("bus_tex", string.Empty);
@@ -172,63 +192,28 @@ namespace Trancity
 			{
 				return;
 			}
-			_cacheSignature = sig;
-			_cacheTram = typeOfTransport[0];
-			_cacheTrol = typeOfTransport[1];
-			_cacheBus = typeOfTransport[2];
-			_cacheName = название;
 
-			List<Route>[] array = new List<Route>[Math.Max(1, (_маршруты.Length + 3) / 4)];
-			for (int j = 0; j < array.Length; j++) array[j] = new List<Route>();
-			foreach (Route item in _маршруты)
-			{
-				int num;
-				do { num = Cheats._random.Next(array.Length); } while (array[num].Count >= 4);
-				array[num].Add(item);
-			}
-			string[] array2 = new string[4 * array.Length];
-			Route[] array3 = new Route[4 * array.Length];
-			for (int l = 0; l < array.Length; l++)
-			{
-				for (int m = 0; m < array[l].Count; m++)
-				{
-					int num2;
-					do { num2 = Cheats._random.Next(4 * l, 4 * l + 4); } while (array2[num2] != null);
-					array2[num2] = array[l][m].number;
-				}
-				if (array[l].Count <= 2)
-				{
-					for (int n = 0; n < array[l].Count; n++)
-					{
-						int num3;
-						do { num3 = Cheats._random.Next(4 * l, 4 * l + 2); } while (array3[num3] != null);
-						array3[num3] = array[l][n];
-					}
-					for (int num4 = 0; num4 < array[l].Count; num4++)
-					{
-						int num5;
-						do { num5 = Cheats._random.Next(4 * l + 2, 4 * l + 4); } while (array3[num5] != null);
-						array3[num5] = array[l][num4];
-					}
-					continue;
-				}
-				for (int num6 = 0; num6 < array[l].Count; num6++)
-				{
-					int num7;
-					do { num7 = Cheats._random.Next(4 * l, 4 * l + 4); } while (array3[num7] != null);
-					array3[num7] = array[l][num6];
-				}
-			}
-			for (int num8 = 0; num8 < array2.Length; num8++)
-				if (array2[num8] == null) array2[num8] = "";
+			int pages = Math.Max(1, (_маршруты.Length + 3) / 4);
+            var array2 = new string[4 * pages];
+            var array3 = new Route[4 * pages];
+            // Номера и расписания идут в одном порядке. Для двух маршрутов
+            // дублируем расписания на обороте, оставляя номера в верхнем ряду.
+            for (int slot = 0; slot < array2.Length; slot++)
+            {
+                Route route = slot < _маршруты.Length ? _маршруты[slot] : null;
+                array2[slot] = route == null ? "" : route.number ?? "";
+                array3[slot] = route;
+                if (slot % 4 >= 2 && _маршруты.Length <= slot / 4 * 4 + 2)
+                    array3[slot] = array3[slot - 2];
+            }
 
-			var layout = model != null ? model.textLayout : null;
+            var layout = model != null ? model.textLayout : null;
 
 			int num9 = 0;
 			int num10 = 0;
 			while (num9 < _meshTextures.Length)
 			{
-				if (string.IsNullOrEmpty(_meshTextureFilenames[num9]) || _meshTextureFilenames[num9].ToLower() != (meshDir + text).ToLower())
+				if (!string.Equals(_meshTextureFilenames[num9], meshDir + text, StringComparison.OrdinalIgnoreCase))
 				{
 					num10--;
 				}
@@ -284,19 +269,20 @@ namespace Trancity
                                 num14 += (int)Math.Ceiling((double)расписание.поРабочим.Length / 10.0);
                                 if (!расписание.Ежедневное) num14 += (int)Math.Ceiling((double)расписание.поВыходным.Length / 10.0);
 
+                                // Номер нужен и в расписании, и в режиме работы с интервалами.
+                                DrawCenteredString(graphics, route.number, _fRouteNum2, _bBlack, 186 * num11 + 33.5f, 179f);
                                 if (num14 <= 5)
                                 {
-                                    DrawCenteredString(graphics, route.number, _fRouteNum2, _bBlack, 186 * num11 + 33.5f, 179f);
                                     // Компактный режим — оставляем как было, только с защитой от пустых
-                                    DrawCenteredString(graphics, "Расписание", _fTiny, _bBlack, 186 * num11 + 126.5f, 183f);
+                                    DrawCenteredString(graphics, Localization.Ui("Timetable", "Расписание", "Timetable"), _fTiny, _bBlack, 186 * num11 + 126.5f, 183f);
                                     if (!расписание.Ежедневное)
                                     {
                                         if (расписание.поВыходным.Length == 0)
-                                            graphics.DrawString("только по будн.", _fMicro, _bWorkday, 186 * num11 + 5, 209f);
+                                            graphics.DrawString(Localization.Ui("WeekdaysOnly", "только по будн.", "weekdays only"), _fMicro, _bWorkday, 186 * num11 + 5, 209f);
                                         else if (расписание.поРабочим.Length != 0)
-                                            graphics.DrawString("по будн.", _fMicro, _bWorkday, 186 * num11 + 5, 209f);
+                                            graphics.DrawString(Localization.Ui("Weekdays", "по будн.", "weekdays"), _fMicro, _bWorkday, 186 * num11 + 5, 209f);
                                     }
-                                    else graphics.DrawString("ежедневно", _fMicro, _bBlack, 186 * num11 + 5, 209f);
+                                    else graphics.DrawString(Localization.Ui("Daily", "ежедневно", "daily"), _fMicro, _bBlack, 186 * num11 + 5, 209f);
 
                                     for (int num15 = 0; num15 < расписание.поРабочим.Length; num15++)
                                         DrawCenteredString(graphics, расписание.StrПоРабочим(num15), _fMicro, _bBlack, 186 * num11 + 18 + 37 * (num15 / 10), 222 + 12 * (num15 % 10));
@@ -305,7 +291,7 @@ namespace Trancity
 
                                     if (расписание.поРабочим.Length == 0)
                                     {
-                                        graphics.DrawString("только по вых.", _fMicro, _bWeekend, 186 * num11 + 5, 209f);
+                                        graphics.DrawString(Localization.Ui("WeekendsOnly", "только по вых.", "weekends only"), _fMicro, _bWeekend, 186 * num11 + 5, 209f);
                                         for (int num16 = 0; num16 < расписание.поВыходным.Length; num16++)
                                             DrawCenteredString(graphics, расписание.StrПоВыходным(num16), _fMicro, _bBlack, 186 * num11 + 18 + 37 * (num16 / 10), 222 + 12 * (num16 % 10));
                                         continue;
@@ -320,18 +306,18 @@ namespace Trancity
                                         num17 = 37 * num18;
                                     }
                                     graphics.DrawLine(_penBlack, 186 * num11 + num17 - 1, 209, 186 * num11 + num17 - 1, 341);
-                                    graphics.DrawString("по вых.", _fMicro, _bWeekend, 186 * num11 + num17 + 5, 209f);
+                                    graphics.DrawString(Localization.Ui("Weekends", "по вых.", "weekends"), _fMicro, _bWeekend, 186 * num11 + num17 + 5, 209f);
                                     for (int num19 = 0; num19 < расписание.поВыходным.Length; num19++)
                                         DrawCenteredString(graphics, расписание.StrПоВыходным(num19), _fMicro, _bBlack, 186 * num11 + num17 + 18 + 37 * (num19 / 10), 222 + 12 * (num19 % 10));
                                     continue;
                                 }
 
-                                // Полный режим "Режим работы"
-                                DrawCenteredString(graphics, "Режим работы", _fTiny, _bBlack, 186 * num11 + 126.5f, 183f);
+                                // Полный режим Localization.Ui("ServiceHours", "Режим работы", "Service hours")
+                                DrawCenteredString(graphics, Localization.Ui("ServiceHours", "Режим работы", "Service hours"), _fTiny, _bBlack, 186 * num11 + 126.5f, 183f);
                                 graphics.DrawLine(_penBlack, 186 * num11 + 67, 209, 186 * num11 + 67, 341);
                                 graphics.DrawLine(_penBlack, 186 * num11, 252, 186 * num11 + 184, 252);
-                                graphics.DrawString("нач.движ.", _fMicro, _bBlack, 186 * num11, 225f);
-                                graphics.DrawString("оконч.движ.", _fMicro, _bBlack, 186 * num11, 237f);
+                                graphics.DrawString(Localization.Ui("FirstService", "нач.движ.", "first trip"), _fMicro, _bBlack, 186 * num11, 225f);
+                                graphics.DrawString(Localization.Ui("LastService", "оконч.движ.", "last trip"), _fMicro, _bBlack, 186 * num11, 237f);
 
                                 // ★ Интервалы рисуем только если show_interval_mode true
                                 if (layout == null || !layout.loaded || layout.show_interval_mode)
@@ -340,13 +326,13 @@ namespace Trancity
                                     graphics.DrawString("10:00-16:00", _fMicro, _bBlack, 186 * num11, 297f);
                                     graphics.DrawString("16:00-20:00", _fMicro, _bBlack, 186 * num11, 309f);
                                     graphics.DrawString("20:00-00:00", _fMicro, _bBlack, 186 * num11, 321f);
-                                    DrawCenteredString(graphics, "интервал", _fMicro, _bBlack, 186 * num11 + 126.5f, 253f);
-                                    DrawCenteredString(graphics, "движения", _fMicro, _bBlack, 186 * num11 + 126.5f, 265f);
+                                    DrawCenteredString(graphics, Localization.Ui("IntervalTop", "интервал", "service"), _fMicro, _bBlack, 186 * num11 + 126.5f, 253f);
+                                    DrawCenteredString(graphics, Localization.Ui("IntervalBottom", "движения", "interval"), _fMicro, _bBlack, 186 * num11 + 126.5f, 265f);
                                 }
 
                                 if (!расписание.Ежедневное && расписание.поРабочим.Length != 0 && расписание.поВыходным.Length != 0)
                                 {
-                                    DrawCenteredString(graphics, "по будн.", _fMicro, _bWorkday, 186 * num11 + 97, 209f);
+                                    DrawCenteredString(graphics, Localization.Ui("Weekdays", "по будн.", "weekdays"), _fMicro, _bWorkday, 186 * num11 + 97, 209f);
                                     DrawCenteredString(graphics, расписание.StrПоРабочим(0), _fMicro, _bBlack, 186 * num11 + 97, 225f);
                                     DrawCenteredString(graphics, расписание.StrПоРабочим(расписание.поРабочим.Length - 1), _fMicro, _bBlack, 186 * num11 + 97, 237f);
 
@@ -358,7 +344,7 @@ namespace Trancity
                                         DrawCenteredString(graphics, расписание.ИнтервалыПоРабочим(3), _fMicro, _bBlack, 186 * num11 + 97, 321f);
                                     }
 
-                                    DrawCenteredString(graphics, "по вых.", _fMicro, _bWeekend, 186 * num11 + 156, 209f);
+                                    DrawCenteredString(graphics, Localization.Ui("Weekends", "по вых.", "weekends"), _fMicro, _bWeekend, 186 * num11 + 156, 209f);
                                     DrawCenteredString(graphics, расписание.StrПоВыходным(0), _fMicro, _bBlack, 186 * num11 + 156, 225f);
                                     DrawCenteredString(graphics, расписание.StrПоВыходным(расписание.поВыходным.Length - 1), _fMicro, _bBlack, 186 * num11 + 156, 237f);
 
@@ -372,7 +358,7 @@ namespace Trancity
                                 }
                                 else if (расписание.Ежедневное || расписание.поВыходным.Length == 0)
                                 {
-                                    DrawCenteredString(graphics, расписание.Ежедневное ? "ежедневно" : "только по будн.", _fMicro, _bBlack, 186 * num11 + 126.5f, 209f);
+                                    DrawCenteredString(graphics, расписание.Ежедневное ? Localization.Ui("Daily", "ежедневно", "daily") : Localization.Ui("WeekdaysOnly", "только по будн.", "weekdays only"), _fMicro, _bBlack, 186 * num11 + 126.5f, 209f);
                                     if (расписание.поРабочим.Length > 0)
                                     {
                                         DrawCenteredString(graphics, расписание.StrПоРабочим(0), _fMicro, _bBlack, 186 * num11 + 126.5f, 225f);
@@ -389,7 +375,7 @@ namespace Trancity
                                 }
                                 else
                                 {
-                                    DrawCenteredString(graphics, "только по вых.", _fMicro, _bWeekend, 186 * num11 + 126.5f, 209f);
+                                    DrawCenteredString(graphics, Localization.Ui("WeekendsOnly", "только по вых.", "weekends only"), _fMicro, _bWeekend, 186 * num11 + 126.5f, 209f);
                                     DrawCenteredString(graphics, расписание.StrПоВыходным(0), _fMicro, _bBlack, 186 * num11 + 126.5f, 225f);
                                     DrawCenteredString(graphics, расписание.StrПоВыходным(расписание.поВыходным.Length - 1), _fMicro, _bBlack, 186 * num11 + 126.5f, 237f);
 
@@ -413,8 +399,13 @@ namespace Trancity
 					}
 				}
 				num9++;
-				num10++;
+				num10 = (num10 + 1) % (pages * 2);
 			}
+			_cacheSignature = sig;
+			_cacheTram = typeOfTransport[0];
+			_cacheTrol = typeOfTransport[1];
+			_cacheBus = typeOfTransport[2];
+			_cacheName = название;
 		}
 
         /// <summary>

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Windows.Forms;
@@ -391,8 +391,8 @@ namespace Trancity
 				{
 					string[] extraMeshDirs = new string[2]
 					{
-						Application.StartupPath + "\\Cities\\" + Path.GetFileNameWithoutExtension(мир.filename) + "\\" + парк.название + "\\",
-						Application.StartupPath + "\\Cities\\" + Path.GetFileNameWithoutExtension(мир.filename) + "\\"
+						CityPackage.CityDir(мир.filename) + "\\" + парк.название + "\\",
+						CityPackage.CityDir(мир.filename) + "\\"
 					};
 					вагон.extraMeshDirs = extraMeshDirs;
 					указатель_наряда.extraMeshDirs = extraMeshDirs;
@@ -505,23 +505,23 @@ namespace Trancity
                 double dy = position.y - MyDirect3D.Camera_Position.z;
                 double dist = Math.Sqrt(dx * dx + dy * dy);
 
-                // ★ Если объект дальше 500 метров и LOD включен — рисуем только кузов
-                if (GameSettings.UseLOD && dist > 500.0)
-                {
-                    if (MyDirect3D.SphereInFrustum(вагон.bounding_sphere))
-                    {
-                        вагон.Render(); // Рисуем только корпус, без анимаций дверей и колес
-                    }
-                    return; // Выходим, экономя ресурсы!
-                }
+                // Матрицы деталей вычисляются при постановке в очередь отрисовки.
+                bool details = GameSettings.ShowDetails(dist);
+                bool previousMode = GameSettings.StaticDetails;
+                GameSettings.StaticDetails = dist > 500.0;
+                try { RenderVehicle(details); }
+                finally { GameSettings.StaticDetails = previousMode; }
+            }
 
+            private void RenderVehicle(bool details)
+            {
                 bool flag = false;
-				int num = 2;
+
 				if (MyDirect3D.SphereInFrustum(вагон.bounding_sphere))
 				{
 					flag = true;
 					вагон.Render();
-					num = Math.Min(вагон.bounding_sphere.LODnum, num);
+
 				}
 				БазовыйВагон[] array = хвосты;
 				foreach (БазовыйВагон базовыйВагон in array)
@@ -530,15 +530,15 @@ namespace Trancity
 					{
 						flag = true;
 						базовыйВагон.Render();
-						num = Math.Min(базовыйВагон.bounding_sphere.LODnum, num);
+
 					}
 				}
                 // ★ Пантограф — маленький, дешёвый, силуэтообразующий.
-                //   Его рисуем всегда, когда вагон в кадре, вне зависимости от LOD.
-                if (flag && num < 2)
+                //   На дальней дистанции оставляем статическое положение.
+                if (flag && details)
                     токоприёмник.Render();
 
-                if (!flag || num > 0) return;
+                if (!flag || !details) return;
 				Тележка[] array2 = тележки;
 				foreach (Тележка obj in array2)
 				{
@@ -554,32 +554,9 @@ namespace Trancity
 				{
 					array3[i].Render();
 				}
-				Дополнение[] array4 = дополнения;
-				foreach (Дополнение дополнение in array4)
+				foreach (Дополнение дополнение in дополнения)
 				{
-					if (дополнение.тип == Тип_дополнения.фары && включены_фары)
-					{
-						дополнение.Render();
-					}
-					if (времяПоворотников < времяПоворотниковВыкл)
-					{
-						if (дополнение.тип == Тип_дополнения.влево && (base.указатель_поворота < 0 || base.аварийная_сигнализация))
-						{
-							дополнение.Render();
-						}
-						if (дополнение.тип == Тип_дополнения.вправо && (base.указатель_поворота > 0 || base.аварийная_сигнализация))
-						{
-							дополнение.Render();
-						}
-					}
-					if (дополнение.тип == Тип_дополнения.тормоз && система_управления.ход_или_тормоз < 0)
-					{
-						дополнение.Render();
-					}
-					if (дополнение.тип == Тип_дополнения.назад && система_управления.направление < 0)
-					{
-						дополнение.Render();
-					}
+					if (СветВключен(дополнение.тип)) дополнение.Render();
 				}
 				if (наряд != null)
 				{
@@ -653,7 +630,21 @@ namespace Trancity
 				for (int k = 0; k < array2.Length; k++)
 				{
 					array2[k].comment = this;
-				}
+                }
+                // Точка на оси остаётся на своём пути, даже если углы кузова вышли за рельс.
+                var rear = задняя_ось;
+                if (rear?.текущий_рельс != null)
+                {
+                    БазовыйВагон tail = хвосты.Length == 0 ? вагон : хвосты[хвосты.Length - 1];
+                    var contour = хвосты.Length == 0 ? модель.занятыеПоложения :
+                        модель.занятыеПоложенияХвостов[хвосты.Length - 1];
+                    double extent = 0;
+                    foreach (var corner in contour) extent = Math.Max(extent, -corner.x);
+                    var delta = rear.position - tail.position;
+                    double overhang = extent + delta.x * Math.Cos(tail.direction) + delta.y * Math.Sin(tail.direction);
+                    найденные_положения.Add(new Положение(rear.текущий_рельс, rear.пройденное_расстояние_по_рельсу)
+                        { comment = this, rearOverhang = Math.Max(0, overhang) });
+                }
 				найденные_положения.AddRange(array2);
 				return найденные_положения.ToArray();
 			}
@@ -662,7 +653,7 @@ namespace Trancity
 			{
                 // ★ Frustum cull: если транспорт стоит и не видно — минимум работы.
                 //   Двигается ли он — проверяем по скорости, а не по «был ли в кадре».
-                if (Math.Abs(скорость) < 0.01
+                if (!управление.автоматическое && Math.Abs(скорость) < 0.01
                     && MyDirect3D.device != null
                     && вагон.bounding_sphere != null
                     && !MyDirect3D.SphereInFrustum(вагон.bounding_sphere))
@@ -691,7 +682,8 @@ namespace Trancity
 						}
 					}
 				}
-				_ = скорость;
+                if (управление.автоматическое && скорость > 0 && World.прошлоВремени > 0)
+                    скорость = SafeForwardSpeed(скорость, forwardClearance, World.прошлоВремени);
 				if (list.Count > 0)
 				{
 					IОбъектПривязки3D[] array = new IОбъектПривязки3D[list.Count];
@@ -769,7 +761,27 @@ namespace Trancity
 				{
 					Передвинуть(скорость * World.прошлоВремени, мир);
 				}
-				токоприёмник.Обновить(мир);
+				if (скорость != 0.0)
+                {
+                    // Уклон действует на весь состав один раз за шаг. На переломе профиля
+                    // учитываем долю осей на каждом уклоне, включая горизонтальные участки.
+                    double slopeSum = 0.0;
+                    int axleCount = 0;
+                    foreach (var bogie in тележки)
+                    {
+                        foreach (var axle in bogie.оси)
+                        {
+                            var rail = axle.текущий_рельс;
+                            if (rail == null) continue;
+                            axleCount++;
+                            if (rail.высота[0] == rail.высота[1]) continue;
+                            double grade = Math.Sin(rail.НайтиНаправлениеY(axle.пройденное_расстояние_по_рельсу));
+                            slopeSum += axle.в_обратную_сторону ? -grade : grade;
+                        }
+                    }
+                    if (axleCount > 0) скорость -= GradeAcceleration * (slopeSum / axleCount) * World.прошлоВремени;
+                }
+                токоприёмник.Обновить(мир);
 				времяПоворотников += World.прошлоВремени;
 				while (времяПоворотников > времяПоворотниковMax)
 				{
@@ -783,7 +795,9 @@ namespace Trancity
 				_былаАварийнаяСигнализация = base.аварийная_сигнализация;
 				_soundУскоряется = false;
 				_soundЗамедляется = false;
-				if (система_управления.ход_или_тормоз != 0 && токоприёмник.поднят)
+				// При разрыве КС бот сохраняет торможение. Тяга без питания запрещена.
+                int driveMode = система_управления.ход_или_тормоз;
+                if (driveMode != 0 && (токоприёмник.поднят || (управление.автоматическое && driveMode < 0)))
 				{
 					double num3 = скорость;
 					скорость += ускорение * World.прошлоВремени;
@@ -881,8 +895,8 @@ namespace Trancity
                 double осьСдвиг = shift;
                 for (int i = 0; i < тележки.Length; i++)
                 {
-                    тележки[i].оси[0].текущий_рельс = рельс;
-                    тележки[i].оси[1].текущий_рельс = рельс;
+                    тележки[i].оси[0].cменить_текущий_рельс(рельс);
+                    тележки[i].оси[1].cменить_текущий_рельс(рельс);
                     тележки[i].оси[0].пройденное_расстояние_по_рельсу =
                         distance - тележки[i].default_dist;
                     тележки[i].оси[1].пройденное_расстояние_по_рельсу =
@@ -1035,6 +1049,8 @@ namespace Trancity
 				пройденное_расстояние_по_рельсу = расстояние_по_рельсу;
 			}
 
+            // При перестановке состава оси переходят по одной. Через objects другие вагоны
+            // проверяют занятость, а последняя ушедшая ось освобождает замок стрелки.
             public void cменить_текущий_рельс(Рельс рельс)
             {
                 if (рельс == null) return;
@@ -1072,7 +1088,7 @@ namespace Trancity
 
 			public Matrix GetMatrix(int index)
 			{
-				Matrix matrix = Matrix.RotationZ(0f - (float)(пройденное_расстояние_общее / радиус)) * Matrix.RotationY(0f - (float)direction);
+				Matrix matrix = Matrix.RotationZ(0f - (float)(GameSettings.StaticDetails ? 0 : пройденное_расстояние_общее / радиус)) * Matrix.RotationY(0f - (float)direction);
 				Double3DPoint double3DPoint = координаты_3D;
 				return matrix * Matrix.Translation((float)double3DPoint.x, (float)double3DPoint.y, (float)double3DPoint.z);
 			}
@@ -1092,7 +1108,6 @@ namespace Trancity
 						пройденное_расстояние_по_рельсу = num + расстояние;
 						расстояние *= (double)num2;
 					}
-					трамвай.скорость -= Math.Sin(текущий_рельс.НайтиНаправлениеY(пройденное_расстояние_по_рельсу)) * 2.2 * World.прошлоВремени;
 				}
 				пройденное_расстояние_общее += расстояние;
 				Проверить_контакты(num, пройденное_расстояние_по_рельсу);
@@ -1243,7 +1258,6 @@ namespace Trancity
                 bool crossed = (boxDist < расстояние_new && boxDist >= расстояние_old)
                             || (boxDist > расстояние_new && boxDist <= расстояние_old);
                 if (!crossed) return;
-
                 // ★ Стрелка замкнута под маршрут — коробка в неё не вмешивается.
                 if (rail.СтрелкаЗахвачена) return;
 
@@ -1273,6 +1287,9 @@ namespace Trancity
 						continue;
 					}
 					Сигнальная_система.Контакт контакт = (Сигнальная_система.Контакт)@object;
+					// Контакт учитывается один раз на проход передней оси. Включаем начальную
+					// границу шага и исключаем конечную, чтобы не считать контакт дважды на стыке
+					// шагов. При движении назад знак изменения счётчика меняется.
 					if (контакт.расстояние < расстояние_new && контакт.расстояние >= расстояние_old)
 					{
 						if (!контакт.минус)
@@ -1460,7 +1477,7 @@ namespace Trancity
 				public override Matrix GetMatrix(int index)
 				{
 					Matrix преобразование_токоприёмника = трамвай.преобразование_токоприёмника;
-					double num = высота - высота_основания;
+					double num = (GameSettings.StaticDetails ? высота_min : высота) - высота_основания;
 					if (index == 0)
 					{
 						return преобразование_токоприёмника;
@@ -1608,10 +1625,17 @@ namespace Trancity
 			}
 
 			public void НайтиПровод(Контактный_провод[] контактныеПровода)
-			{
+            {
+                var wire = НайтиКонтакт(контактныеПровода, position.XZPoint);
+                if (wire != null) Провод = wire;
+            }
+
+            internal Трамвайный_контактный_провод НайтиКонтакт(Контактный_провод[] контактныеПровода, DoublePoint right)
+            {
+                Трамвайный_контактный_провод found = null;
 				double num = 1000.0;
 				double num2 = -1000.0;
-				DoublePoint right = position.XZPoint;
+				
 				foreach (Контактный_провод контактный_провод in контактныеПровода)
 				{
 					if (контактный_провод.обесточенный)
@@ -1627,12 +1651,13 @@ namespace Trancity
 						num2 = контактный_провод.FindHeight(doublePoint.x);
 						if (num3 <= width && num2 < num)
 						{
-							Провод = (Трамвайный_контактный_провод)контактный_провод;
+							found = (Трамвайный_контактный_провод)контактный_провод;
 							num = num2;
 						}
 					}
 				}
-			}
+                return found;
+            }
 		}
 
 		public Токоприёмник_new токоприёмник;

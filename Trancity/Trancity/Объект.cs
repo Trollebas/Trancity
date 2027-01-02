@@ -113,7 +113,16 @@ namespace Trancity
 			this.height0 = height0;
 		}
 
-		public override void CreateMesh()
+		internal void SwapModel(Объект temp)
+        {
+            SwapGeometry(temp);
+            SwapField(ref filename, ref temp.filename);
+            SwapField(ref model, ref temp.model);
+            SwapField(ref bounding_sphere, ref temp.bounding_sphere);
+            OnPositionUpdate();
+        }
+
+        public override void CreateMesh()
 		{
 			ObjectLoader.FindModel(0, filename, ref model, ref meshDir);
 			if (model != null)
@@ -122,13 +131,13 @@ namespace Trancity
 				CheckCondition();
 				base.CreateMesh();
 				bounding_sphere = new Sphere(model.bsphere.pos, model.bsphere.radius);
-				bounding_sphere.Update(Position3D, direction2);
+				bounding_sphere?.Update(Position3D, direction2);
 			}
 		}
 
 		private void OnPositionUpdate()
 		{
-			bounding_sphere.Update(Position3D, direction2);
+			bounding_sphere?.Update(Position3D, direction2);
 			ComputeMatrix();
 		}
 

@@ -1,4 +1,4 @@
-using Common;
+﻿using Common;
 using Engine;
 using SlimDX;
 using SlimDX.Direct3D9;
@@ -56,6 +56,10 @@ namespace Trancity
 
 		public Структура структура;
 
+        internal bool УглыДугиКорректны =>
+            !double.IsNaN(структура.угол0) && !double.IsInfinity(структура.угол0) &&
+            !double.IsNaN(структура.угол1) && !double.IsInfinity(структура.угол1);
+
 		public double[] ширина;
 
 		public static double ширинаПолосы = 5.0;
@@ -72,7 +76,15 @@ namespace Trancity
 
 		protected int row;
 
-		public int Color
+		internal bool DrawOnTop;
+
+        internal void HighlightSpline()
+        {
+            Color = 255; // Как пути стоянки парка, сохраняем текстуру сплайна.
+            DrawOnTop = true;
+        }
+
+        public int Color
 		{
 			get
 			{
@@ -546,7 +558,7 @@ namespace Trancity
             if (кривая)
             {
                 // ★ Guard: если структура кривой испорчена — отдаём безопасные значения.
-                if (double.IsNaN(структура.радиус) || double.IsInfinity(структура.радиус)
+                if (!УглыДугиКорректны || double.IsNaN(структура.радиус) || double.IsInfinity(структура.радиус)
                     || структура.радиус == 0.0
                     || (структура.длина0 <= 1e-6 && структура.длина1 <= 1e-6))
                 {
@@ -738,7 +750,7 @@ namespace Trancity
 			DoublePoint doublePoint4 = (doublePoint - doublePoint2).Divide(2.0);
 			point.CopyFromAngle(doublePoint4.Angle);
 			doublePoint3.Divide(ref point);
-			double num = Math.Cos(Math.Asin(doublePoint3.y));
+			double num = Math.Cos(Math.Asin(Math.Max(-1.0, Math.Min(1.0, doublePoint3.y))));
 			DoublePoint point2 = new DoublePoint((index ? num : (0.0 - num)) - doublePoint3.x, 0.0).Multyply(ref point);
 			if (point2.Modulus >= 1E-06)
 			{

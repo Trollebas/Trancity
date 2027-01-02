@@ -164,8 +164,6 @@ namespace Trancity
         public const string Options_NoSkybox = "__off__";
         public const string Options_DefaultSkybox = "__default__";
 
-        private bool _isLoading = false;
-
         private bool _suppressSync = false;
 
         public MainForm.НастройкиЗапуска Настройки => настройки;
@@ -209,7 +207,7 @@ namespace Trancity
 			Players_List.Items.Clear();
 			for (int j = 0; j < настройки.количествоИгроков; j++)
 			{
-                Players_List.Items.Add(string.IsNullOrEmpty(настройки.игроки[j].имя) ? ("Игрок " + (j + 1)) : настройки.игроки[j].имя, настройки.игроки[j].вИгре);
+                Players_List.Items.Add(string.IsNullOrEmpty(настройки.игроки[j].имя) ? ((Localization.current_.Player_word ?? "Игрок") + " " + (j + 1)) : настройки.игроки[j].имя, настройки.игроки[j].вИгре);
             }
 			UpdatePlayers(sender, e);
 		}
@@ -222,22 +220,32 @@ namespace Trancity
 
         private void LoadCity_Button_Click(object sender, EventArgs e)
         {
+            try
+            {
+                EditorConfig.Load();
+                string startDir = System.IO.Path.Combine(Application.StartupPath, "Cities");
+                if (!string.IsNullOrEmpty(EditorConfig.LastGameDir) && System.IO.Directory.Exists(EditorConfig.LastGameDir))
+                    startDir = EditorConfig.LastGameDir;
+                else if (!string.IsNullOrEmpty(EditorConfig.LastGameCity))
+                {
+                    string dir = System.IO.Path.GetDirectoryName(EditorConfig.LastGameCity);
+                    if (!string.IsNullOrEmpty(dir) && System.IO.Directory.Exists(dir))
+                        startDir = dir;
+                }
+                LoadCity_Dialog.InitialDirectory = startDir;
+                LoadCity_Dialog.RestoreDirectory = true;
+            }
+            catch { }
+            LoadCity_Dialog.Filter = CityPackage.Filter;
+            LoadCity_Dialog.Title = Localization.Ui("OpenCity", "Загрузить город", "Load city");
             if (LoadCity_Dialog.ShowDialog(this) == DialogResult.OK)
             {
-                настройки.cityFilename = LoadCity_Dialog.FileName;
-
+                string path = LoadCity_Dialog.FileName;
                 try
                 {
-                    EditorConfig.LastGameCity = LoadCity_Dialog.FileName;
-                    EditorConfig.LastGameDir = System.IO.Path.GetDirectoryName(LoadCity_Dialog.FileName);
-                    EditorConfig.Save();
+                    if (CityPackage.ChooseMap(this, path)) LoadSelectedCity(path);
                 }
-                catch { }
-
-                UpdateCity();
-                // ★ Обновляем список ПС в зависимости от карты
-                RebuildRollingStockList();
-                UpdatePlayers(sender, e);
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "Trancity", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
         }
 
@@ -266,7 +274,7 @@ namespace Trancity
                 int defScreenH = Screen.PrimaryScreen.Bounds.Height;
 
                 MessageBox.Show(
-                    "Device options settings not found.\nDefault settings will be applied",
+                    Localization.Ui("DeviceDefaults", "Файл настроек устройства не найден.\nБудут использованы стандартные настройки.", "Device settings file not found.\nDefault settings will be used."),
                     "Trancity", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 XmlDocument newoptions = new XmlDocument();
@@ -303,6 +311,7 @@ namespace Trancity
 
 		private void Options_Form_Closing(object sender, CancelEventArgs e)
 		{
+            if (!controlsReady || cityLoading) return;
             SaveSpawnDataForCurrentPlayer();
             настройки.начальноеВремя = StartTime_Box.Time_Seconds;
 			настройки.качествоРельсов = (double)(Rail_Box.Maximum + Rail_Box.Minimum - Rail_Box.Value) / 100.0;
@@ -394,13 +403,198 @@ namespace Trancity
             comboBox_spawnCamera.SelectedIndex = prev >= 0 ? prev : 0;
         }
 
-        private void Tab_Control_Selecting(object sender, TabControlCancelEventArgs e)
+        private bool controlsReady;
+        private bool cityLoading;
+        private MethodInvoker pendingCity;
+
+        private readonly Button previousCity = new Button();
+        private readonly Button nextCity = new Button();
+        private string[] cityNames = new string[0];
+
+        private void LoadSelectedCity(string path)
         {
-            // Если идет загрузка, отменяем переключение вкладки
-            if (_isLoading)
+            настройки.cityFilename = path;
+            if (!CityPackage.IsZip(path)) настройки.localCityFilename = path;
+            try
             {
-                e.Cancel = true;
+                EditorConfig.LastGameCity = path;
+                EditorConfig.LastGameDir = Path.GetDirectoryName(path);
+                EditorConfig.Save();
             }
+            catch { }
+            ReadCityAsync(false);
+        }
+
+        private void ChangeCity(int step)
+        {
+            if (cityLoading || cityNames.Length == 0) return;
+            string file = настройки.cityFilename;
+            bool zip = CityPackage.IsZip(file);
+            string current = zip ? CityPackage.SelectedMap(file) : Path.GetFileName(file);
+            int i = Array.FindIndex(cityNames, name => string.Equals(name, current, StringComparison.OrdinalIgnoreCase));
+            if (i < 0 && step < 0) i = 0;
+            string selected = cityNames[(i + step + cityNames.Length) % cityNames.Length];
+            if (zip) CityPackage.SelectMap(file, selected);
+            else file = Path.Combine(string.IsNullOrEmpty(file) ? Path.Combine(Application.StartupPath, "Cities")
+                : Path.GetDirectoryName(Path.GetFullPath(file)), selected);
+            LoadSelectedCity(file);
+        }
+
+        private void InitCityButtons()
+        {
+            int y = LoadCity_Button.Top;
+            int right = LoadCity_Button.Right;
+            LoadCity_Button.SetBounds(right - 109, y, 109, LoadCity_Button.Height);
+            City_Name_label.AutoSize = false;
+            City_Name_label.TextAlign = ContentAlignment.MiddleCenter;
+            foreach (Button button in new[] { previousCity, nextCity })
+            {
+                bool back = button == previousCity;
+                button.Text = back ? "◀" : "▶";
+                button.UseVisualStyleBackColor = true;
+                button.SetBounds(back ? Math.Max(80, City_label.Right + 4) : LoadCity_Button.Left - 27, y, 23, LoadCity_Button.Height);
+                button.Click += delegate { ChangeCity(back ? -1 : 1); };
+                Options_Group.Controls.Add(button);
+            }
+            City_Name_label.SetBounds(previousCity.Right, y, nextCity.Left - previousCity.Right, LoadCity_Button.Height);
+        }
+
+        private void ShowCityName(string file, bool loading)
+        {
+            string full = CityPackage.DisplayName(file);
+            string suffix = CityPackage.IsZip(file) ? " (ZIP)" : "";
+            string name = full.Substring(0, full.Length - suffix.Length);
+            string selected = CityPackage.SelectedMap(file);
+            if (loading && !string.IsNullOrEmpty(selected)) name = Path.GetFileNameWithoutExtension(selected);
+            int width = City_Name_label.Width;
+            int n = name.Length;
+            while (n > 0 && TextRenderer.MeasureText(name.Substring(0, n) + (loading || n < name.Length ? "…" : "") + suffix, City_Name_label.Font).Width > width)
+                n--;
+            City_Name_label.Text = name.Substring(0, n) + (loading || n < name.Length ? "…" : "") + suffix;
+            City_Name_label.AccessibleName = full;
+            optionsHints?.SetToolTip(City_Name_label, full);
+            previousCity.Enabled = nextCity.Enabled = !loading && (cityNames.Length > 1 ||
+                (cityNames.Length == 1 && !File.Exists(file)));
+        }
+
+        private void ShowLoading(string file)
+        {
+            city_ready = false;
+            cityLoading = true;
+            UseWaitCursor = true;
+            Options_Group.Enabled = Players_Box.Enabled = false;
+            Launch_Buttton.Enabled = Editor_Button.Enabled = false;
+            ShowCityName(file, true);
+            Text = (Localization.current_.name_game ?? "Trancity") + " — " +
+                Localization.current_.load_city_title + " " + CityPackage.DisplayName(file);
+            Players_Page.Enabled = false;
+        }
+
+        private void ReadCityAsync(bool initial)
+        {
+            string file = настройки.cityFilename;
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+
+            string[] available = new string[0];
+            if (!initial) ShowLoading(file);
+            var worker = new BackgroundWorker();
+            worker.DoWork += delegate(object source, DoWorkEventArgs args)
+            {
+                if (!CityPackage.IsZip(file)) available = CityPackage.Maps(file);
+                if (!File.Exists(file)) return;
+                var preview = new World();
+                string resolved = CityPackage.Open(file, false);
+                if (CityPackage.IsZip(file)) available = CityPackage.Maps(resolved);
+                preview.LoadCitySimple(resolved);
+                Logger.Log("Startup", "Options city read ms = " + elapsed.ElapsedMilliseconds);
+                // Первое чтение model.xml тоже выполняется вне потока окна.
+                if (initial) Модели.Reload();
+                args.Result = preview;
+            };
+            worker.RunWorkerCompleted += delegate(object source, RunWorkerCompletedEventArgs args)
+            {
+                worker.Dispose();
+                if (IsDisposed || Disposing || (controlsReady && !Visible)) return;
+                MethodInvoker finish = delegate
+                {
+                    try
+                    {
+                        if (args.Error != null) throw args.Error;
+                        world = args.Result as World;
+                        city_ready = world != null;
+                        if (!city_ready)
+                        {
+                            world = new World();
+                            MessageBox.Show(this, Localization.current_.Current_city_not_found ?? "Текущий город не найден!", "Trancity", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                        }
+                        UpdateRoutes(_видТранспорта);
+                        UpdateМаршрутBox();
+                        UpdateTramsCount();
+                        RefreshSkyboxes(initial ? настройки.skyboxName : (Skybox_Box.SelectedItem as SkyboxItem)?.Value);
+                        RebuildRollingStockList();
+                        if (initial && ПодвижнойСостав_Box.SelectedIndex == -1 && ПодвижнойСостав_Box.Items.Count > 0)
+                            ПодвижнойСостав_Box.SelectedIndex = 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        city_ready = false;
+                        Logger.Log("Options.City", ex.ToString());
+                        MessageBox.Show(this, ex.Message, "Trancity", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                    finally
+                    {
+                        cityLoading = false;
+                        UseWaitCursor = false;
+                        Text = Localization.current_.name_game ?? "Trancity";
+                        Players_Page.Enabled = true;
+                        cityNames = available;
+                        ShowCityName(file, false);
+
+                        Options_Group.Enabled = Players_Box.Enabled = Editor_Button.Enabled = true;
+                    }
+                    if (initial && Players_List.SelectedIndex < 0 && Players_List.Items.Count > 0)
+                        Players_List.SelectedIndex = Players_List.CheckedIndices.Count > 0 ? Players_List.CheckedIndices[0] : 0;
+                    else
+                        UpdatePlayers(this, EventArgs.Empty);
+                    Logger.Log("Startup", "Options ready ms = " + elapsed.ElapsedMilliseconds);
+                };
+                if (controlsReady) finish();
+                else pendingCity = finish;
+            };
+            worker.RunWorkerAsync();
+        }
+
+        private static string LocalCity(string saved)
+        {
+            if (!string.IsNullOrEmpty(saved) && !CityPackage.IsZip(saved) && File.Exists(saved)) return saved;
+            string folder = Path.Combine(Application.StartupPath, "Cities");
+            string fallback = Path.Combine(folder, "Default.city");
+            if (File.Exists(fallback)) return fallback;
+            try
+            {
+                string[] maps = CityPackage.Maps(fallback);
+                if (maps.Length > 0) return Path.Combine(folder, maps[0]);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return "";
+        }
+
+        private void ConfirmStartupArchive()
+        {
+            string path = настройки.cityFilename;
+            if (!CityPackage.IsZip(path)) return;
+            if (File.Exists(path))
+            {
+                if (KeyBindings.DisableZipConfirmation) return;
+                string question = Localization.Ui("ConfirmStartupZip",
+                    "Вы точно хотите загрузить карту из архива «{0}»?", "Do you want to load a map from the archive “{0}”?");
+                if (MessageBox.Show(this, string.Format(question, Path.GetFileName(path)), "Trancity",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) return;
+            }
+            настройки.cityFilename = LocalCity(настройки.localCityFilename);
+            CityPackage.SelectMap(null, null);
+            ShowLoading(настройки.cityFilename);
         }
 
         private void Options_Form_Load(object sender, EventArgs e)
@@ -408,90 +602,23 @@ namespace Trancity
             // ★ 1. СРАЗУ ПРИМЕНЯЕМ ЛОКАЛИЗАЦИЮ (пока форма еще не отрисована)
             UpdateLocalization();
             Localization.ApplyLocalization(this);
+            InitCityButtons();
+            ApplyOptionsHints();
             this.Text = Localization.current_.name_game ?? "Trancity";
 
-
-
-
-            // ★ 2. Блокируем интерфейс на время загрузки
-            _isLoading = true;
-            Options_Group.Enabled = false;
-            Players_Box.Enabled = false;
-            DirectX_Box.Enabled = false;
-            Network_Enable_Box.Enabled = false;
-            Launch_Buttton.Enabled = false;
-            Editor_Button.Enabled = false;
-
-            // ★ 3. Ставим ВСЮ тяжелую инициализацию в очередь сообщений
-            this.BeginInvoke(new MethodInvoker(() =>
+            DirectX_Box.Enabled = Network_Enable_Box.Enabled = false;
+            ShowLoading(настройки.cityFilename);
+            Shown += delegate
             {
+                Refresh();
+                using (var process = System.Diagnostics.Process.GetCurrentProcess())
+                    Logger.Log("Startup", "Options loading frame from process start ms = " + (DateTime.Now - process.StartTime).TotalMilliseconds.ToString("0"));
+                ConfirmStartupArchive();
+                ReadCityAsync(true);
+                StartDeviceScan();
                 try
                 {
-                    // Окно отрисуется на экране со всеми элементами (локализованными, но серыми)
-                    this.Refresh();
-                    Application.DoEvents();
-
-                    // Пауза, чтобы вы гарантированно увидели эффект
-                    System.Threading.Thread.Sleep(500);
-
-                    // ─── ТЯЖЕЛАЯ ИНИЦИАЛИЗАЦИЯ ───
-
-                    // 1. Сканируем устройства ввода (DirectInput)
-                    MyDirectInput.EnumerateDevices();
-                    Управление_Box.Items.Clear();
-                    string[] deviceNames = MyDirectInput.DeviceNames;
-                    if (deviceNames != null)
-                        foreach (string item in deviceNames)
-                            Управление_Box.Items.Add(string.IsNullOrEmpty(item) ? "(no controls)" : item);
-
-                    // 2. Диалог настроек DirectX
-                    string deviceOptsPath = EnsureDeviceOptionsFile();
-                    dialog = new DeviceOptionsDialog(deviceOptsPath);
-                    if (components == null) components = new Container();
-                    components.Add(dialog);
                     RefreshScreenOptions();
-
-                    // 3. Загрузка скайбоксов
-                    Skybox_Box.Items.Clear();
-                    Skybox_Box.Items.Add(new SkyboxItem(Localization.current_.skybox_off ?? "Не рисовать", "__off__"));
-                    Skybox_Box.Items.Add(new SkyboxItem(Localization.current_.skybox_default ?? "Стандартный", "shader_test"));
-
-                    var foundSkyboxes = SkyBox.EnumerateSkyboxes();
-                    for (int i = 0; i < foundSkyboxes.Length; i++)
-                    {
-                        if (foundSkyboxes[i].Value == "shader_test") continue; // Пропускаем дубликат
-                        Skybox_Box.Items.Add(new SkyboxItem(foundSkyboxes[i].Label, foundSkyboxes[i].Value));
-                    }
-
-                    string curValue = настройки.skyboxName;
-                    if (string.IsNullOrEmpty(curValue)) curValue = "__off__";
-                    if (curValue == "__default__") curValue = "shader_test";
-                    int selected = 0;
-                    for (int i = 0; i < Skybox_Box.Items.Count; i++)
-                        if (((SkyboxItem)Skybox_Box.Items[i]).Value == curValue) { selected = i; break; }
-                    Skybox_Box.SelectedIndex = selected;
-
-                    // 4. Загрузка моделей транспорта
-                   /* ПодвижнойСостав_Box.Items.Clear();
-                    foreach (МодельТранспорта item2 in Модели.Трамваи)
-                    {
-                        string nm = string.IsNullOrEmpty(item2.name) ? "(Tramways)" : item2.name;
-                        ПодвижнойСостав_Box.Items.Add(nm);
-                        _транспорт[nm] = 0;
-                    }
-                    foreach (МодельТранспорта item3 in Модели.Троллейбусы)
-                    {
-                        string nm = string.IsNullOrEmpty(item3.name) ? "(Trolleybuses)" : item3.name;
-                        ПодвижнойСостав_Box.Items.Add(nm);
-                        _транспорт[nm] = 1;
-                    }
-                    foreach (МодельТранспорта item4 in Модели.Автобусы)
-                    {
-                        string nm = string.IsNullOrEmpty(item4.name) ? "(Buses)" : item4.name;
-                        ПодвижнойСостав_Box.Items.Add(nm);
-                        _транспорт[nm] = 2;
-                    } */
-
                     // 5. Быстрые настройки
                     Network_Enable_Box.Checked = настройки.networkEnabled;
                     Network_Host_Radio.Checked = настройки.networkRole == 1;
@@ -523,8 +650,8 @@ namespace Trancity
                     Players_List.Items.Clear();
                     for (int i = 0; i < настройки.количествоИгроков; i++)
                     {
-                        string nm = string.IsNullOrEmpty(настройки.игроки[i].имя) ? ("Player " + (i + 1)) : настройки.игроки[i].имя;
-                        Players_List.Items.Add(string.IsNullOrEmpty(nm) ? ("Игрок " + (i + 1)) : nm, настройки.игроки[i].вИгре);
+                        string nm = настройки.игроки[i].имя;
+                        Players_List.Items.Add(string.IsNullOrEmpty(nm) ? ((Localization.current_.Player_word ?? "Игрок") + " " + (i + 1)) : nm, настройки.игроки[i].вИгре);
                     }
 
                     comboBox_spawnCamera.Items.Clear();
@@ -533,59 +660,57 @@ namespace Trancity
                     comboBox_spawnCamera.Items.Add(string.IsNullOrEmpty(Localization.current_.by_coordinates) ? "по координатам" : Localization.current_.by_coordinates);
                     comboBox_spawnCamera.SelectedIndex = 0;
 
-                    // 6. Загрузка карты
-                    UpdateCity();
-                    // ★ Обновляем список ПС в зависимости от карты
-                    RebuildRollingStockList();
 
-                    try
-                    {
-                        EditorConfig.Load();
-                        string startDir = System.IO.Path.Combine(Application.StartupPath, "Cities");
-                        if (!string.IsNullOrEmpty(EditorConfig.LastGameDir) && System.IO.Directory.Exists(EditorConfig.LastGameDir))
-                            startDir = EditorConfig.LastGameDir;
-                        else if (!string.IsNullOrEmpty(EditorConfig.LastGameCity))
-                        {
-                            string dir = System.IO.Path.GetDirectoryName(EditorConfig.LastGameCity);
-                            if (!string.IsNullOrEmpty(dir) && System.IO.Directory.Exists(dir))
-                                startDir = dir;
-                        }
-                        LoadCity_Dialog.InitialDirectory = startDir;
-                        LoadCity_Dialog.RestoreDirectory = true;
-                    }
-                    catch { }
 
-                    if (ПодвижнойСостав_Box.SelectedIndex == -1 && ПодвижнойСостав_Box.Items.Count > 0)
-                        ПодвижнойСостав_Box.SelectedIndex = 0;
-
-                    // ★ 7. Разблокируем
-                    Application.DoEvents(); // Отрабатываем клики по вкладкам, сделанные во время загрузки
-                    _isLoading = false;
-
-                    Options_Group.Enabled = true;
-                    Players_Box.Enabled = true;
-                    DirectX_Box.Enabled = true;
-                    Network_Enable_Box.Enabled = true;
-                    Editor_Button.Enabled = true;
-
-                    UpdatePlayers(sender, e);
                 }
                 catch (Exception ex)
                 {
-                    Logger.Log("Options.Load.Async", "crash: " + ex.ToString());
-                    _isLoading = false;
-                    Options_Group.Enabled = true;
-                    Players_Box.Enabled = true;
-                    DirectX_Box.Enabled = true;
-                    Network_Enable_Box.Enabled = true;
-                    Editor_Button.Enabled = true;
+                    Logger.Log("Options.Load", ex.ToString());
                 }
-            }));
+                DirectX_Box.Enabled = Network_Enable_Box.Enabled = true;
+            };
+        }
+
+        private void StartDeviceScan()
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var scan = new BackgroundWorker();
+            Guid[] ids = null;
+            string[] names = null;
+            scan.DoWork += delegate { MyDirectInput.ReadDevices(out ids, out names); };
+            scan.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs result)
+            {
+                scan.Dispose();
+                if (IsDisposed || Disposing || !Visible) return;
+                if (result.Error != null)
+                {
+                    Logger.Log("Options.Input", result.Error.ToString());
+                    ids = new Guid[1];
+                    names = new string[1];
+                }
+                MyDirectInput.DeviceGuids = ids;
+                MyDirectInput.DeviceNames = names;
+                Управление_Box.Items.Clear();
+                foreach (string item in names)
+                    Управление_Box.Items.Add(InputDeviceCaption(item));
+                Logger.Log("Startup", "Options devices ms = " + elapsed.ElapsedMilliseconds);
+                controlsReady = true;
+                if (pendingCity != null)
+                {
+                    var finish = pendingCity;
+                    pendingCity = null;
+                    finish();
+                }
+            };
+            scan.RunWorkerAsync();
         }
 
         private void RefreshScreenOptions()
         {
-            RefreshScreenOptions(dialog);
+            var display = dialog == null ? DeviceOptionsDialog.ReadDisplaySettings(EnsureDeviceOptionsFile()) : dialog.subj;
+            Screen_Button.Text = display.windowed
+                ? $"{display.windowedX}x{display.windowedY}, {Localization.current_.windowed}"
+                : $"{display.fullscreenX}x{display.fullscreenY}";
         }
 
         /// <summary>
@@ -620,18 +745,6 @@ namespace Trancity
             return Localization.current_.net_default_name ?? "Player";
         }
 
-        private void RefreshScreenOptions(DeviceOptionsDialog dialog)
-		{
-			if (this.dialog.subj.windowed)
-			{
-                Screen_Button.Text = $"{this.dialog.subj.windowedX}x{this.dialog.subj.windowedY}, {Localization.current_.windowed}";
-			}
-			else
-			{
-                Screen_Button.Text = $"{dialog.subj.fullscreenX}x{this.dialog.subj.fullscreenY}";
-			}
-		}
-
 		private void Remove_Button_Click(object sender, EventArgs e)
 		{
 			if (current_player < 0)
@@ -662,32 +775,19 @@ namespace Trancity
 
 		private void Screen_ButtonClick(object sender, EventArgs e)
 		{
+            if (dialog == null)
+            {
+                dialog = new DeviceOptionsDialog(EnsureDeviceOptionsFile());
+                if (components == null) components = new Container();
+                components.Add(dialog);
+                Localization.ApplyLocalization(dialog);
+            }
 			dialog.ShowDialog(this);
 			RefreshScreenOptions();
 		}
 
 		private void StartTime_Box_TimeChanged(object sender, EventArgs e)
 		{
-			UpdateTramsCount();
-		}
-
-		private void UpdateCity()
-		{
-			world = new World();
-			if (!string.IsNullOrEmpty(настройки.cityFilename) && File.Exists(настройки.cityFilename))
-			{
-				City_Name_label.Text = Path.GetFileNameWithoutExtension(настройки.cityFilename);
-				world.LoadCitySimple(настройки.cityFilename);
-				city_ready = true;
-			}
-			else
-			{
-                string msg = Localization.current_.Current_city_not_found ?? "Текущий город не найден!\nНажмите OK и выберите другой город.";
-                MessageBox.Show(msg, "Trancity", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                city_ready = false;
-            }
-			UpdateRoutes(_видТранспорта);
-			UpdateМаршрутBox();
 			UpdateTramsCount();
 		}
 
@@ -766,7 +866,7 @@ namespace Trancity
             Управление_Box.SelectedIndex = selectedIndex;
 
             if (!string.IsNullOrEmpty(player.подвижнойСостав))
-                ПодвижнойСостав_Box.SelectedItem = player.подвижнойСостав;
+                ПодвижнойСостав_Box.SelectedItem = LocalizedSelection(player.подвижнойСостав);
 
             if (ПодвижнойСостав_Box.SelectedIndex == -1 && ПодвижнойСостав_Box.Items.Count > 0)
                 ПодвижнойСостав_Box.SelectedIndex = 0;
@@ -867,7 +967,7 @@ namespace Trancity
                 var cancel = new Button
                 {
                     // Text = Localization.current_.cancel ?? "Отмена",
-                     Text = "Отмена",
+                     Text = Localization.Ui("Cancel", "Отмена", "Cancel"),
                     Left = 268,
                     Top = 78,
                     Width = 80,
@@ -1032,6 +1132,15 @@ namespace Trancity
             }
         }
 
+        private string LocalizedSelection(string text)
+        {
+            if (string.IsNullOrEmpty(text) || ПодвижнойСостав_Box.Items.Contains(text)) return text;
+            foreach (var model in Модели.Трамваи) if (model.FromPackage && model.MatchesSelection(text)) return model.SelectionName;
+            foreach (var model in Модели.Троллейбусы) if (model.FromPackage && model.MatchesSelection(text)) return model.SelectionName;
+            foreach (var model in Модели.Автобусы) if (model.FromPackage && model.MatchesSelection(text)) return model.SelectionName;
+            return text;
+        }
+
         private void RebuildRollingStockList()
         {
             string current = ПодвижнойСостав_Box.SelectedItem as string;
@@ -1052,7 +1161,7 @@ namespace Trancity
 
                 foreach (МодельТранспорта item in Модели.Трамваи)
                 {
-                    string nm = string.IsNullOrEmpty(item.name) ? "(Tramways)" : item.name;
+                    string nm = string.IsNullOrEmpty(item.name) ? Localization.Ui("UnnamedTram", "(трамвай)", "(tram)") : item.SelectionName;
                     ПодвижнойСостав_Box.Items.Add(nm);
                     _транспорт[nm] = 0;
                 }
@@ -1066,7 +1175,7 @@ namespace Trancity
 
                 foreach (МодельТранспорта item in Модели.Троллейбусы)
                 {
-                    string nm = string.IsNullOrEmpty(item.name) ? "(Trolleybuses)" : item.name;
+                    string nm = string.IsNullOrEmpty(item.name) ? Localization.Ui("UnnamedTrolley", "(троллейбус)", "(trolleybus)") : item.SelectionName;
                     ПодвижнойСостав_Box.Items.Add(nm);
                     _транспорт[nm] = 1;
                 }
@@ -1080,7 +1189,7 @@ namespace Trancity
 
                 foreach (МодельТранспорта item in Модели.Автобусы)
                 {
-                    string nm = string.IsNullOrEmpty(item.name) ? "(Buses)" : item.name;
+                    string nm = string.IsNullOrEmpty(item.name) ? Localization.Ui("UnnamedBus", "(автобус)", "(bus)") : item.SelectionName;
                     ПодвижнойСостав_Box.Items.Add(nm);
                     _транспорт[nm] = 2;
                 }
@@ -1088,7 +1197,7 @@ namespace Trancity
 
             // ★ Восстанавливаем выделение с учетом перевода.
             // Если было выбрано "Случайный...", ищем его эквивалент на новом языке.
-            string targetSel = current;
+            string targetSel = LocalizedSelection(current);
             if (current == "Случайный трамвай" || current == "Random tram")
                 targetSel = Localization.current_.random_tram;
             else if (current == "Случайный троллейбус" || current == "Random trolley")
@@ -1160,7 +1269,7 @@ namespace Trancity
             for (int i = 0; i < Localization.localizations.Count; i++)
             {
                 string langName = Localization.localizations[i].name ?? ("Язык " + (i + 1));
-                Lang_Box.Items.Add(langName);
+                Lang_Box.Items.Add(langName == "Russian" ? "Русский" : langName);
 
                 if (Localization.localizations[i].name == настройки.language)
                 {
@@ -1176,23 +1285,33 @@ namespace Trancity
             }
         }
 
+        private static string InputDeviceCaption(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return Localization.Ui("NoControls", "(нет управления)", "(no controls)");
+            if (name == "Клавиатура" || name == "Keyboard") return Localization.current_.Tab_Keyboard ?? name;
+            if (name == "Мышь" || name == "Mouse") return Localization.Ui("MouseDevice", "Мышь", "Mouse");
+            return name;
+        }
+
         private void Lang_BoxSelectedIndexChanged(object sender, EventArgs e)
         {
             if (Lang_Box.SelectedIndex < 0) return;
 
             Localization.current_ = Localization.localizations[Lang_Box.SelectedIndex];
             настройки.language = Localization.current_.name;
+            if (controlsReady && MyDirectInput.DeviceNames != null)
+                for (int i = 0; i < Math.Min(Управление_Box.Items.Count, MyDirectInput.DeviceNames.Length); i++)
+                    Управление_Box.Items[i] = InputDeviceCaption(MyDirectInput.DeviceNames[i]);
             Localization.ApplyLocalization(this);
+            ApplyOptionsHints();
 
             if (Network_Status_Label != null) Network_Status_Label.Text = "";
 
             RebuildSpawnCameraList();
             if (Остановка_Box != null && Остановка_Box.Visible) PopulateStops();
             if (dialog != null)
-            {
                 Localization.ApplyLocalization(dialog);
-                RefreshScreenOptions();
-            }
+            if (controlsReady) RefreshScreenOptions();
 
             // ★ ОБНОВЛЕНИЕ ТЕКСТОВ В МАРШРУТАХ И НАРЯДАХ
             _suppressSync = true;
@@ -1243,33 +1362,73 @@ namespace Trancity
             if (Skybox_Label != null) Skybox_Label.Text = Localization.current_.skybox ?? "Скайбокс";
             if (Control_button != null) Control_button.Text = Localization.current_.control_settings ?? "Управление";
 
-            if (Skybox_Box != null)
+            if (Skybox_Box != null) RefreshSkyboxes((Skybox_Box.SelectedItem as SkyboxItem)?.Value);
+        }
+
+        private void RefreshSkyboxes(string curValue)
+        {
+            // 3. Загрузка скайбоксов
+            Skybox_Box.Items.Clear();
+            Skybox_Box.Items.Add(new SkyboxItem(Localization.current_.skybox_off ?? "Не рисовать", "__off__"));
+            Skybox_Box.Items.Add(new SkyboxItem(Localization.current_.skybox_default ?? "Стандартный", "shader_test"));
+
+            var foundSkyboxes = SkyBox.EnumerateSkyboxes();
+            for (int i = 0; i < foundSkyboxes.Length; i++)
             {
-                // Запоминаем, что было выбрано
-                string curVal = "__off__";
-                if (Skybox_Box.SelectedItem is SkyboxItem selItem)
-                    curVal = selItem.Value;
-
-                // Пересобираем список с новым переводом
-                Skybox_Box.Items.Clear();
-                Skybox_Box.Items.Add(new SkyboxItem(Localization.current_.skybox_off ?? "Не рисовать", "__off__"));
-                Skybox_Box.Items.Add(new SkyboxItem(Localization.current_.skybox_default ?? "Стандартный", "shader_test"));
-
-                var foundSkyboxes = SkyBox.EnumerateSkyboxes();
-                for (int i = 0; i < foundSkyboxes.Length; i++)
-                {
-                    if (foundSkyboxes[i].Value == "shader_test") continue;
-                    Skybox_Box.Items.Add(new SkyboxItem(foundSkyboxes[i].Label, foundSkyboxes[i].Value));
-                }
-
-                // Восстанавливаем выделение
-                int selected = 0;
-                for (int i = 0; i < Skybox_Box.Items.Count; i++)
-                {
-                    if (((SkyboxItem)Skybox_Box.Items[i]).Value == curVal) { selected = i; break; }
-                }
-                Skybox_Box.SelectedIndex = selected;
+                if (foundSkyboxes[i].Value == "shader_test") continue; // Пропускаем дубликат
+                Skybox_Box.Items.Add(new SkyboxItem(foundSkyboxes[i].Label, foundSkyboxes[i].Value));
             }
+
+            
+            if (string.IsNullOrEmpty(curValue)) curValue = "__off__";
+            if (curValue == "__default__") curValue = "shader_test";
+            int selected = 0;
+            for (int i = 0; i < Skybox_Box.Items.Count; i++)
+                if (((SkyboxItem)Skybox_Box.Items[i]).Value == curValue) { selected = i; break; }
+            Skybox_Box.SelectedIndex = selected;
+        }
+
+        private ToolTip optionsHints;
+
+        private void ApplyOptionsHints()
+        {
+            if (optionsHints == null)
+                optionsHints = new ToolTip(components) { InitialDelay = 500, ReshowDelay = 150, AutoPopDelay = 12000 };
+            Tab_Control.ShowToolTips = optionsHints.Active = !KeyBindings.DisableTooltips;
+            optionsHints.SetToolTip(previousCity, previousCity.AccessibleName = Localization.Ui("PreviousCity", "Предыдущий город", "Previous city"));
+            optionsHints.SetToolTip(nextCity, nextCity.AccessibleName = Localization.Ui("NextCity", "Следующий город", "Next city"));
+            if (!optionsHints.Active) return;
+
+            void Hint(string text, params Control[] targets)
+            {
+                foreach (Control target in targets)
+                {
+                    optionsHints.SetToolTip(target, text);
+                    if (target is NumericUpDown)
+                        foreach (Control child in target.Controls) optionsHints.SetToolTip(child, text);
+                }
+            }
+
+            Options_Page.ToolTipText = Localization.Ui("HintStartTab", "Выберите город, время начала игры, язык и параметры движения.", "Choose the city, start time, language and driving options.");
+            Players_Page.ToolTipText = Localization.Ui("HintPlayersTab", "Добавьте игроков и выберите для каждого транспорт, управление и место старта.", "Add players and choose each player’s vehicle, controls and starting point.");
+            DirectX_Page.ToolTipText = Localization.Ui("HintGraphicsTab", "Настройте экран, детализацию путей, звук и устройства ввода.", "Adjust the display, track detail, sound and input devices.");
+            Network_Page.ToolTipText = Localization.Ui("HintNetworkTab", "Создайте сетевую игру или подключитесь к игре другого игрока.", "Host a network game or join another player’s game.");
+            Hint(Localization.Ui("HintRailSwitch", "Меняет местами направления трамвайной стрелки при проезде под током и на выбеге. На троллейбусные стрелки не влияет.", "Swaps the tram switch directions for passing under power and coasting. Does not affect trolleybus switches."), InvArrows_Box);
+            Hint(Localization.Ui("HintFollowCamera", "При повороте транспорта камера поворачивается вместе с ним. Снимите галочку, чтобы сохранить направление обзора.", "Turn the camera with the vehicle. Clear this box to keep looking in the same direction."), RotateCamera_Box);
+            Hint(Localization.Ui("HintStartCamera", "Выберите, где начать игру — в транспорте, у остановки или в точке с заданными координатами.", "Choose where to start the game — in a vehicle, at a stop or at specific coordinates."), spawnCamera, comboBox_spawnCamera);
+            Hint(Localization.Ui("HintPlayerList", "Дважды щёлкните по имени, чтобы переименовать игрока. Галочками отметьте от одного до четырёх участников игры.", "Double-click a name to rename the player. Tick one to four players to include them in the game."), Players_List);
+            Hint(Localization.Ui("HintPlayerName", "Введите имя нового игрока. Чтобы переименовать существующего, дважды щёлкните по его имени в списке.", "Enter a new player’s name. To rename an existing player, double-click their name in the list."), Name_Box);
+            Hint(Localization.Ui("HintCurveDetail", "Сдвиньте ползунок вправо для более плавных изгибов рельсов и дорог. Сдвиньте влево, чтобы снизить нагрузку на графику.", "Move right for smoother curves on tracks and roads. Move left to reduce the rendering load."), Splines_Cond_label, Rail_Box);
+            Hint(Localization.Ui("HintStopSigns", "Оставляет исходные текстуры табличек без нанесения названий остановок, номеров маршрутов и расписаний.", "Use the original stop sign textures without adding stop names, route numbers or timetables."), NoStops_Box);
+            Hint(Localization.Ui("HintSharedKeyboard", "Разрешает другим приложениям получать ввод с клавиатуры во время игры. Клавиши управления в игре продолжают работать.", "Let other applications receive keyboard input while you play. In-game keys still work."), NonExclusiveKeyboard_Box);
+            Hint(Localization.Ui("HintSharedMouse", "Разрешает другим приложениям получать ввод мыши во время игры. Управление камерой остаётся доступным.", "Let other applications receive mouse input while you play. You can still control the camera."), NonExclusiveMouse_Box);
+            Hint(Localization.Ui("HintNetEnable", "Включите сетевую игру и выберите, кто создаёт игру — вы или другой игрок.", "Enable network play and choose whether to host a game or join another player."), Network_Enable_Box);
+            Hint(Localization.Ui("HintNetHost", "Укажите порт и запустите игру. Другие игроки смогут подключиться по вашему IP-адресу и порту.", "Set the port and start the game. Other players can join using your IP address and port."), Network_Host_Radio);
+            Hint(Localization.Ui("HintNetClient", "Выберите игру в локальной сети или укажите IP-адрес хоста и его порт. Нажмите «Запустить!» для входа в игру.", "Select a LAN game or enter the host’s IP address and port. Click Start to join."), Network_Client_Radio);
+            Hint(Localization.Ui("HintNetName", "В сети используется имя выбранного игрока. Чтобы изменить его, дважды щёлкните по имени на вкладке «Игроки».", "Your network name comes from the selected player. Double-click the name on the Players tab to change it."), Network_PlayerName_Label, Network_PlayerName_Box);
+            Hint(Localization.Ui("HintNetConnect", "Выберите игру и нажмите «Подключиться», чтобы подставить адрес хоста. Без выбора берётся первая игра в списке. Для входа нажмите «Запустить!».", "Select a game and click Connect to fill in the host address. If none is selected, the first game is used. Click Start to join."), Network_Games_Label, Network_Games_List, Network_Connect_Button);
+            Hint(Localization.Ui("HintNetAddress", "Для прямого подключения введите IP-адрес хоста, проверьте порт и нажмите «Запустить!».", "To join directly, enter the host’s IP address, check the port and click Start."), Network_Ip_Label, Network_ManualIp_Box);
+            Hint(Localization.Ui("HintNetPort", "У клиента и хоста должен быть указан один и тот же порт.", "Use the same port on the client and the host."), Network_Port_Label, Network_Port_UpDown);
         }
 
         private void Control_buttonClick(object sender, EventArgs e)
@@ -1290,7 +1449,7 @@ namespace Trancity
                 }
                 else
                 {
-                    names[i] = "Игрок " + (i + 1);
+                    names[i] = (Localization.current_.Player_word ?? "Игрок") + " " + (i + 1);
                 }
             }
 
@@ -1298,8 +1457,21 @@ namespace Trancity
             if (playerIndex >= playerCount)
                 playerIndex = 0;
 
-            using (var form = new UserControlForm(playerIndex, names))
-                form.ShowDialog(this);
+            var devices = new Guid[playerCount];
+            for (int i = 0; i < realCount; i++) devices[i] = настройки.игроки[i].inputGuid;
+            if (current_player >= 0 && Управление_Box.SelectedIndex >= 0)
+                devices[playerIndex] = MyDirectInput.DeviceGuids[Управление_Box.SelectedIndex];
+
+            using (var form = new UserControlForm(playerIndex, names, devices))
+            {
+                foreach (object item in Управление_Box.Items) form.DeviceBox.Items.Add(item);
+                form.SelectPlayerDevice();
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+                ApplyOptionsHints();
+                for (int i = 0; i < realCount; i++) настройки.игроки[i].inputGuid = devices[i];
+                if (current_player >= 0 && MyDirectInput.DeviceGuids != null)
+                    Управление_Box.SelectedIndex = Array.IndexOf(MyDirectInput.DeviceGuids, devices[playerIndex]);
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -1562,11 +1734,11 @@ namespace Trancity
                 //   иначе спавн окажется на чужой остановке. Даже null-элемент пишем.
                 if (s == null)
                 {
-                    Остановка_Box.Items.Add("<пустая " + i + ">");
+                    Остановка_Box.Items.Add(string.Format(Localization.Ui("EmptyStop", "<пустая {0}>", "<empty {0}>"), i));
                     continue;
                 }
 
-                string name = string.IsNullOrEmpty(s.название) ? ("Остановка " + i) : s.название;
+                string name = string.IsNullOrEmpty(s.название) ? (string.Format(Localization.Ui("StopName", "Остановка {0}", "Stop {0}"), i)) : s.название;
                 string type = FormatStopType(s);
                 Остановка_Box.Items.Add(name + " (" + type + ")");
             }
@@ -1743,7 +1915,7 @@ namespace Trancity
             this.Tab_Control.SelectedIndex = 0;
             this.Tab_Control.Size = new System.Drawing.Size(404, 325);
             this.Tab_Control.SizeMode = System.Windows.Forms.TabSizeMode.Fixed;
-            this.Tab_Control.Selecting += new System.Windows.Forms.TabControlCancelEventHandler(this.Tab_Control_Selecting);
+
             this.Tab_Control.TabIndex = 3;
             // 
             // Options_Page
@@ -1822,11 +1994,12 @@ namespace Trancity
             // City_Name_label
             // 
             this.City_Name_label.AutoSize = true;
+            this.City_Name_label.UseMnemonic = false;
             this.City_Name_label.Location = new System.Drawing.Point(83, 35);
             this.City_Name_label.Name = "City_Name_label";
             this.City_Name_label.Size = new System.Drawing.Size(80, 13);
             this.City_Name_label.TabIndex = 9;
-            this.City_Name_label.Text = "не загружен";
+            this.City_Name_label.Text = Localization.Ui("CityNotLoaded", "Город не загружен", "No city loaded");
             // 
             // LoadCity_Button
             // 
@@ -2211,9 +2384,9 @@ namespace Trancity
             // 
             // Screen_Button
             // 
-            this.Screen_Button.Location = new System.Drawing.Point(217, 33);
+            this.Screen_Button.Location = new System.Drawing.Point(182, 33);
             this.Screen_Button.Name = "Screen_Button";
-            this.Screen_Button.Size = new System.Drawing.Size(138, 23);
+            this.Screen_Button.Size = new System.Drawing.Size(173, 23);
             this.Screen_Button.TabIndex = 14;
             this.Screen_Button.Text = "<Screen>";
             this.Screen_Button.UseVisualStyleBackColor = true;
@@ -2343,12 +2516,12 @@ namespace Trancity
             // 
             this.Volume_TrackBar.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
             this.Volume_TrackBar.AutoSize = false;
-            this.Volume_TrackBar.LargeChange = 10;
+            this.Volume_TrackBar.LargeChange = 1;
             this.Volume_TrackBar.Location = new System.Drawing.Point(217, 121);
             this.Volume_TrackBar.Maximum = 100;
             this.Volume_TrackBar.Name = "Volume_TrackBar";
             this.Volume_TrackBar.Size = new System.Drawing.Size(138, 24);
-            this.Volume_TrackBar.SmallChange = 5;
+            this.Volume_TrackBar.SmallChange = 1;
             this.Volume_TrackBar.TabIndex = 10;
             this.Volume_TrackBar.Value = 80;
             // 
@@ -2537,7 +2710,7 @@ namespace Trancity
             // LoadCity_Dialog
             // 
             this.LoadCity_Dialog.DefaultExt = "city";
-            this.LoadCity_Dialog.Filter = "City files (*.city)|*.city|Все файлы (*.*)|*.*";
+            this.LoadCity_Dialog.Filter = CityPackage.Filter;
             this.LoadCity_Dialog.InitialDirectory = "..\\Cities";
             this.LoadCity_Dialog.Title = "Загрузить город";
             // 

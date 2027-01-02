@@ -40,7 +40,6 @@ namespace Trancity
         private Point _rmbDownPos;
         private int _rmbDownTime;
         private bool _rmbIsDrag;
-        private bool alt;
 		private bool ctrl;
 		private bool shift;
 		private bool dragging;
@@ -343,6 +342,8 @@ namespace Trancity
             _pendingCityPath = cityPath;
 
             InitializeComponent();
+            InitializeModelControls();
+            InstallCityList();
 
             if (!DesignMode)
             {
@@ -386,7 +387,7 @@ namespace Trancity
                 catch (Exception ex)
                 {
                     Logger.Log("Editor.OnShown", "OpenCity failed: " + ex.ToString());
-                    MessageBox.Show(this, "Не удалось открыть город:\n" + p + "\n\n" + ex.Message,
+                    MessageBox.Show(this, Localization.Ui("OpenError", "Не удалось открыть город:\n", "Could not open city:\n") + p + "\n\n" + ex.Message,
                         "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
@@ -396,6 +397,8 @@ namespace Trancity
 		{
 			Localization.ApplyLocalization(this);
 			Localization.ApplyLocalizationToolBar(toolBar);
+            LocalizeModelControls();
+            ApplyEditorHints();
 		}
 
 		private void EnableControls(bool value)
@@ -430,6 +433,7 @@ namespace Trancity
 				}
 			}
 			old_panel = new_panel;
+
 		}
 
 		private void New_Item_Click(object sender, EventArgs e)
@@ -440,11 +444,117 @@ namespace Trancity
 			}
 		}
 
+        private readonly MenuItem cityList = new MenuItem();
+        private readonly MenuItem languageList = new MenuItem();
+
+        private void RefreshLanguages()
+        {
+            languageList.Text = Localization.Ui("EditorLanguage", "Язык", "Language");
+            foreach (MenuItem item in languageList.MenuItems)
+                item.Checked = string.Equals(item.Name, Localization.current_.name, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void ChangeEditorLanguage(object sender, EventArgs e)
+        {
+            var item = (MenuItem)sender;
+            if (loadingCity || item.Checked || !Localization.ApplyLanguageByName(item.Name)) return;
+            SuspendLayout();
+            try
+            {
+                ApplyLocalization();
+                UpdateCityTitle();
+                RefreshLanguages();
+            }
+            finally { ResumeLayout(true); }
+
+            if (MainForm.instance != null) MainForm.instance.настройки.language = Localization.current_.name;
+            using (var ini = new Ini(Path.Combine(Application.StartupPath, "options.ini"), StreamWorkMode.Write))
+            {
+                ini.Write("Common", "language", Localization.current_.name);
+                if (ini.WriteFailed) Logger.Log("Editor.Language", "Cannot save language to options.ini");
+            }
+        }
+        private string catalogPath;
+        private long catalogStamp;
+        private string[] catalogNames;
+
+        private void InstallCityList()
+        {
+            City_Item.MenuItems.Add(SaveAs_Item.Index + 1, new MenuItem("-"));
+            City_Item.MenuItems.Add(SaveAs_Item.Index + 2, cityList);
+            City_Item.MenuItems.Add(cityList.Index + 1, languageList);
+            foreach (var language in Localization.localizations)
+            {
+                string name = language.name;
+                if (string.IsNullOrEmpty(name)) continue;
+                languageList.MenuItems.Add(new MenuItem(name == "Russian" ? "Русский" : name, ChangeEditorLanguage)
+                    { Name = name, RadioCheck = true });
+            }
+            RefreshLanguages();
+            City_Item.Popup += RefreshCityList;
+        }
+
+        private void RefreshCityList(object sender, EventArgs e)
+        {
+            bool zip = CityPackage.IsZip(filename);
+            cityList.Text = zip ? Localization.Ui("ArchiveCities", "Карты в архиве", "Maps in archive")
+                : Localization.Ui("FolderCities", "Карты в папке", "Maps in folder");
+            while (cityList.MenuItems.Count > 0) cityList.MenuItems[0].Dispose();
+            cityList.Enabled = false;
+            if (loadingCity || string.IsNullOrEmpty(filename)) return;
+            try
+            {
+                string path = Path.GetFullPath(filename);
+                long stamp = zip ? File.GetLastWriteTimeUtc(path).Ticks : 0;
+                if (!zip || catalogNames == null || catalogPath != path || catalogStamp != stamp)
+                {
+                    catalogNames = CityPackage.Maps(path);
+                    catalogStamp = stamp;
+                    catalogPath = path;
+                }
+                string current = zip ? CityPackage.SelectedMap(path) : Path.GetFileName(path);
+                foreach (string entry in catalogNames)
+                {
+                    string name = entry;
+                    var item = new MenuItem(Path.GetFileNameWithoutExtension(name).Replace("&", "&&"));
+                    item.Checked = string.Equals(name, current, StringComparison.OrdinalIgnoreCase);
+                    item.Click += delegate { if (!item.Checked) SwitchEditorCity(path, name); };
+                    cityList.MenuItems.Add(item);
+                }
+                cityList.Enabled = cityList.MenuItems.Count > 0;
+            }
+            catch (Exception ex) { Logger.Log("Editor.CityList", ex.Message); }
+        }
+
+        private void SwitchEditorCity(string path, string name)
+        {
+            if (loadingCity || !ConfirmCityChange()) return;
+            bool zip = CityPackage.IsZip(path);
+            string previous = CityPackage.SelectedMap(path);
+            World oldWorld = мир;
+            try
+            {
+                if (zip) CityPackage.SelectMap(path, name);
+                OpenCity(zip ? path : Path.Combine(Path.GetDirectoryName(path), name));
+            }
+            catch (Exception ex)
+            {
+                if (zip && мир == oldWorld)
+                {
+                    CityPackage.SelectMap(path, previous);
+                    try { CityPackage.Open(path, true); }
+                    catch (Exception restore) { Logger.Log("Editor.CityList", restore.Message); }
+                }
+                MessageBox.Show(this, ex.Message, "Trancity", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void Open_Item_Click(object sender, EventArgs e)
         {
             if (Set_New_File(openFileDialog))
             {
-                OpenCity(filename);
+                try { if (CityPackage.ChooseMap(this, openFileDialog.FileName)) OpenCity(openFileDialog.FileName); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
         }
 
@@ -452,7 +562,46 @@ namespace Trancity
         /// ★ Открывает карту по указанному пути БЕЗ диалога.
         ///   Используется Open_Item_Click и запуском с ключом -editor "city.city".
         /// </summary>
+        private bool loadingCity;
+
         public void OpenCity(string path)
+        {
+            if (loadingCity) return;
+            string previousTitle = Text;
+            World previousWorld = мир;
+            loadingCity = true;
+            bool toolbarEnabled = toolBar.Enabled, panelEnabled = edit_panel.Enabled;
+            bool ordersEnabled = narad_panel.Enabled;
+            bool cityEnabled = City_Item.Enabled, editEnabled = Edit_Item.Enabled;
+            try
+            {
+                HideSaveNotice();
+                string selected = string.IsNullOrEmpty(path) ? null : CityPackage.SelectedMap(path);
+                string mapName = Path.GetFileName(string.IsNullOrEmpty(selected) ? path : selected);
+                Text = Localization.Ui("EditorMapOpening", "Открытие карты… ", "Opening map… ") + mapName;
+                Update();
+                dragging = false;
+                renderPanel.Capture = false;
+                toolBar.Enabled = edit_panel.Enabled = narad_panel.Enabled = false;
+                City_Item.Enabled = Edit_Item.Enabled = false;
+                toolBar.Refresh();
+                LoadEditorCity(path);
+                // Обработать очередь сообщений до разблокировки ввода.
+                Application.DoEvents();
+            }
+            finally
+            {
+                City_Item.Enabled = cityEnabled;
+                Edit_Item.Enabled = editEnabled;
+                toolBar.Enabled = toolbarEnabled;
+                edit_panel.Enabled = panelEnabled;
+                narad_panel.Enabled = ordersEnabled;
+                loadingCity = false;
+                if (ReferenceEquals(мир, previousWorld)) Text = previousTitle;
+            }
+        }
+
+        private void LoadEditorCity(string path)
         {
             if (string.IsNullOrEmpty(path))
             {
@@ -463,30 +612,51 @@ namespace Trancity
             if (!System.IO.File.Exists(path))
             {
                 Logger.Log("Editor.OpenCity", "file not found: " + path);
-                throw new System.IO.FileNotFoundException("Карта не найдена: " + path, path);
+                throw new System.IO.FileNotFoundException(Localization.Ui("MapMissing", "Карта не найдена: ", "Map not found: ") + path, path);
             }
 
             Logger.Log("Editor.OpenCity", "loading " + path);
 
-            filename = path;
-            modified = false;
-
-            мир = new World();
-            игрок = new Игрок();
-            игроки = new Игрок[1] { игрок };
-            игра = new Game();
-            игра.мир = мир;
-            игра.игроки = игроки;
-            мир.ЗагрузитьГород(filename);
-            мир.Create_Meshes();
+            string resolvedCity = CityPackage.Open(path, true);
+            // Пока загружаются дороги и земля, таймер рисует прежнюю карту с её камерой.
+            World nextWorld = new World();
+            Игрок nextPlayer = new Игрок();
+            Игрок[] nextPlayers = new Игрок[] { nextPlayer };
+            Game nextGame = new Game();
+            nextGame.мир = nextWorld;
+            nextGame.игроки = nextPlayers;
+            nextWorld.ЗагрузитьГород(resolvedCity);
+            nextWorld.Create_Meshes(delegate
+            {
+                мир = nextWorld;
+                игрок = nextPlayer;
+                игроки = nextPlayers;
+                игра = nextGame;
+                filename = path;
+                modified = false;
+                _undoStack.Clear();
+                _redoStack.Clear();
+                UpdateUndoRedoState();
+                UpdateCityTitle();
+            });
             UpdatePanels();
+            modified = false;
             StartPrewarm();          // ★ фоновый прогрев мешей — как в Open_Item_Click
 
+            UpdateCityTitle();
             Logger.Log("Editor.OpenCity", "loaded ok");
+        }
+
+        private void UpdateCityTitle()
+        {
+            string title = Localization.current_.name_editor ?? "Transedit";
+            Text = string.IsNullOrEmpty(filename) ? title : title + " — " + CityPackage.DisplayName(filename);
         }
 
         private void Reset_World()
 		{
+            CityPackage.Open(null, true);
+            UpdateCityTitle();
             _prewarmActive = false;
             _prewarmRoads = null;
             _prewarmIndex = 0;
@@ -501,36 +671,130 @@ namespace Trancity
 		}
 
 		private void Save_Item_Click(object sender, EventArgs e)
-		{
-			if (filename == null)
-			{
-				if (saveFileDialog.ShowDialog() != DialogResult.OK)
-				{
-					return;
-				}
-				filename = saveFileDialog.FileName;
-			}
-			try
-			{
-				мир.Сохранить_город(filename);
-			}
-			catch (Exception ex)
-			{
-				MessageBox.Show(this, Localization.current_.save_failed + ":\n" + ex.Message, "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Hand);
-			}
-			modified = false;
-		}
+        {
+            SaveCity(false);
+        }
 
-		private void SaveAs_Item_Click(object sender, EventArgs e)
-		{
-			if (saveFileDialog.ShowDialog() == DialogResult.OK)
-			{
-				filename = saveFileDialog.FileName;
-				Save_Item_Click(sender, e);
-			}
-		}
+        private void SaveAs_Item_Click(object sender, EventArgs e)
+        {
+            SaveCity(true);
+        }
 
-		private bool Set_New_File(FileDialog dialog)
+        // Центр видимой области отличается от центра фиксированного буфера Direct3D.
+        private void CenterOn(DoublePoint point)
+        {
+            double scale = MyDirect3D.масштаб;
+            if (scale <= 0 || игрок == null) return;
+            int w = Math.Min(renderPanel.Width, Sizable_Panel.ClientSize.Width);
+            int h = Math.Min(renderPanel.Height, Sizable_Panel.ClientSize.Height);
+            игрок.cameraPositionChange = Double3DPoint.Zero;
+            игрок.cameraPosition.XZPoint = new DoublePoint(
+                point.x + (renderPanel.Width - w) / (2 * scale),
+                point.y - (renderPanel.Height - h) / (2 * scale));
+        }
+
+        private bool savingZip;
+        private Label saveNotice;
+        private Timer saveNoticeTimer;
+
+        private void ShowSaveNotice(string target, bool saved)
+        {
+            if (saveNotice == null)
+            {
+                saveNotice = new Label
+                {
+                    Dock = DockStyle.Fill,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(8, 0, 0, 0),
+                    ForeColor = Color.White,
+                    UseMnemonic = false,
+                    AutoEllipsis = true
+                };
+                statusBar.Controls.Add(saveNotice);
+                saveNoticeTimer = new Timer(components) { Interval = 3000 };
+                saveNoticeTimer.Tick += delegate { HideSaveNotice(); };
+            }
+            saveNoticeTimer.Stop();
+            saveNotice.BackColor = saved ? Color.FromArgb(32, 113, 69) : Color.FromArgb(32, 87, 151);
+            saveNotice.Text = (saved
+                ? Localization.Ui("EditorMapSaved", "Карта сохранена — ", "Map saved — ")
+                : Localization.Ui("EditorMapSaving", "Сохранение карты… ", "Saving map… ")) + Path.GetFileName(target);
+            saveNotice.Show();
+            saveNotice.BringToFront();
+            // The city writer runs synchronously. Paint before it takes the UI thread.
+            saveNotice.Refresh();
+            if (saved) saveNoticeTimer.Start();
+        }
+
+        private void HideSaveNotice()
+        {
+            if (saveNotice == null) return;
+            saveNoticeTimer.Stop();
+            saveNotice.Hide();
+        }
+
+        private bool SaveCity(bool saveAs)
+        {
+            bool saved = false;
+            string target = filename;
+            if (CityPackage.OriginalCity(target) != target)
+            {
+                saveAs = true;
+                target = CityPackage.OriginalCity(target);
+            }
+            if (saveAs || string.IsNullOrEmpty(target))
+            {
+                using (var dialog = new SaveFileDialog())
+                {
+                    dialog.Title = saveFileDialog.Title;
+                    dialog.Filter = Localization.Ui("SaveFilter", "Города Trancity (*.city)|*.city|Архив города (*.zip)|*.zip", "Trancity cities (*.city)|*.city|City archive (*.zip)|*.zip");
+                    dialog.FilterIndex = CityPackage.IsZip(target) ? 2 : 1;
+                    dialog.InitialDirectory = string.IsNullOrEmpty(target) ? saveFileDialog.InitialDirectory : Path.GetDirectoryName(target);
+                    dialog.FileName = Path.GetFileNameWithoutExtension(target) ?? "";
+                    dialog.AddExtension = true;
+                    dialog.OverwritePrompt = true;
+                    dialog.RestoreDirectory = true;
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return false;
+                    target = dialog.FileName;
+                }
+            }
+            try
+            {
+                ShowSaveNotice(target, false);
+                UseWaitCursor = !CityPackage.IsZip(target);
+                if (CityPackage.IsZip(target))
+                {
+                    savingZip = true;
+                    if (!CityPackage.SaveArchive(this, мир, filename, target)) return false;
+                }
+                else
+                {
+                    if (!string.Equals(Path.GetExtension(target), ".city", StringComparison.OrdinalIgnoreCase))
+                        throw new IOException(Localization.Ui("Extension", "Выберите расширение .city или .zip.", "Choose .city or .zip as the file extension."));
+                    if (!мир.Сохранить_город(target)) return false;
+                }
+                filename = target;
+                modified = false;
+                UpdateCityTitle();
+                saved = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log("Editor.Save", ex.ToString());
+                MessageBox.Show(this, Localization.current_.save_failed + "\n" + ex.Message, "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+            finally
+            {
+                savingZip = false;
+                UseWaitCursor = false;
+                if (saved) ShowSaveNotice(target, true);
+                else HideSaveNotice();
+            }
+        }
+
+        private bool ConfirmCityChange()
 		{
 			if (modified)
 			{
@@ -539,15 +803,22 @@ namespace Trancity
 				case DialogResult.Cancel:
 					return false;
 				case DialogResult.Yes:
-					Save_Item_Click(this, new EventArgs());
+					if (!SaveCity(false)) return false;
 					break;
 				}
 			}
-			if (dialog.ShowDialog() != DialogResult.OK)
+            return true;
+        }
+
+        private bool Set_New_File(FileDialog dialog)
+        {
+            if (!ConfirmCityChange()) return false;
+            if (dialog.ShowDialog() != DialogResult.OK)
 			{
 				return false;
 			}
-			filename = dialog.FileName;
+			if (dialog == openFileDialog) return true;
+            filename = dialog.FileName;
 			modified = false;
 			return true;
 		}
@@ -560,26 +831,7 @@ namespace Trancity
             //   3) Запускаем игру в режиме -editor-play — напрямую, без Options,
             //      на координатах (0,0).
 
-            if (filename == null)
-            {
-                if (saveFileDialog.ShowDialog() != DialogResult.OK) return;
-                filename = saveFileDialog.FileName;
-            }
-
-            // ★ Безусловно сохраняем перед запуском.
-            try
-            {
-                мир.Сохранить_город(filename);
-                modified = false;
-                Logger.Log("Editor.Run", "city saved: " + filename);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log("Editor.Run", "save failed: " + ex.ToString());
-                MessageBox.Show(this, Localization.current_.save_failed + ":\n" + ex.Message,
-                    "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Hand);
-                return;
-            }
+            if (!SaveCity(false)) return;
 
             // ★ Запускаем игру напрямую с этим городом на координатах 0.
             base.WindowState = FormWindowState.Minimized;
@@ -587,13 +839,14 @@ namespace Trancity
             try
             {
                 string args = $"-editor-play \"{filename}\" -nolog";
+                if (CityPackage.IsZip(filename)) args += " \"-zip-city=" + CityPackage.SelectedMap(filename) + "\"";
                 Logger.Log("Editor.Run", "launch: " + args);
                 Process.Start(Application.ExecutablePath, args);
             }
             catch (Exception ex)
             {
                 Logger.Log("Editor.Run", "launch failed: " + ex.ToString());
-                MessageBox.Show(this, "Не удалось запустить игру:\n" + ex.Message,
+                MessageBox.Show(this, Localization.Ui("RunError", "Не удалось запустить игру:\n", "Could not launch the game:\n") + ex.Message,
                     "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -619,22 +872,39 @@ namespace Trancity
             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(Editor));
             this.mainMenu = new System.Windows.Forms.MainMenu(this.components);
             this.City_Item = new System.Windows.Forms.MenuItem();
+            this.City_Item.Name = "City_Item";
             this.New_Item = new System.Windows.Forms.MenuItem();
+            this.New_Item.Name = "New_Item";
             this.Open_Item = new System.Windows.Forms.MenuItem();
+            this.Open_Item.Name = "Open_Item";
             this.Save_Item = new System.Windows.Forms.MenuItem();
+            this.Save_Item.Name = "Save_Item";
             this.SaveAs_Item = new System.Windows.Forms.MenuItem();
+            this.SaveAs_Item.Name = "SaveAs_Item";
             this.SeparatorItem1 = new System.Windows.Forms.MenuItem();
+            this.SeparatorItem1.Name = "SeparatorItem1";
             this.Refresh_All_TripStop_Lists_Item = new System.Windows.Forms.MenuItem();
+            this.Refresh_All_TripStop_Lists_Item.Name = "Refresh_All_TripStop_Lists_Item";
             this.Check_Joints_Item = new System.Windows.Forms.MenuItem();
+            this.Check_Joints_Item.Name = "Check_Joints_Item";
             this.Find_MinRadius_Item = new System.Windows.Forms.MenuItem();
+            this.Find_MinRadius_Item.Name = "Find_MinRadius_Item";
             this.ComputeAllTime_Item = new System.Windows.Forms.MenuItem();
+            this.ComputeAllTime_Item.Name = "ComputeAllTime_Item";
             this.RefreshStopTypesBySpline = new System.Windows.Forms.MenuItem();
+            this.RefreshStopTypesBySpline.Name = "RefreshStopTypesBySpline";
             this.Run_Item = new System.Windows.Forms.MenuItem();
+            this.Run_Item.Name = "Run_Item";
             this.SeparatorItem2 = new System.Windows.Forms.MenuItem();
+            this.SeparatorItem2.Name = "SeparatorItem2";
             this.Exit_Item = new System.Windows.Forms.MenuItem();
+            this.Exit_Item.Name = "Exit_Item";
             this.Edit_Item = new System.Windows.Forms.MenuItem();
+            this.Edit_Item.Name = "Edit_Item";
             this.Undo_Item = new System.Windows.Forms.MenuItem();
+            this.Undo_Item.Name = "Undo_Item";
             this.Redo_Item = new System.Windows.Forms.MenuItem();
+            this.Redo_Item.Name = "Redo_Item";
             this.statusBar = new System.Windows.Forms.StatusBar();
             this.Cursor_x_Status = new System.Windows.Forms.StatusBarPanel();
             this.Cursor_y_Status = new System.Windows.Forms.StatusBarPanel();
@@ -945,6 +1215,7 @@ namespace Trancity
             // SaveAs_Item
             // 
             this.SaveAs_Item.Index = 3;
+            this.SaveAs_Item.Shortcut = Shortcut.CtrlShiftS;
             this.SaveAs_Item.Text = "Сохранить как...";
             this.SaveAs_Item.Click += new System.EventHandler(this.SaveAs_Item_Click);
             // 
@@ -1265,7 +1536,7 @@ namespace Trancity
             // 
             this.Save_Button.ImageIndex = 1;
             this.Save_Button.Name = "Save_Button";
-            this.Save_Button.ToolTipText = "Сохранить город";
+            this.Save_Button.ToolTipText = Localization.Ui("SaveCity", "Сохранить город", "Save city");
             // 
             // SeparatorButton1
             // 
@@ -1314,7 +1585,7 @@ namespace Trancity
             this.Rail_Button.ImageIndex = 5;
             this.Rail_Button.Name = "Rail_Button";
             this.Rail_Button.Style = System.Windows.Forms.ToolBarButtonStyle.ToggleButton;
-            this.Rail_Button.ToolTipText = "Рельсы и дороги";
+            this.Rail_Button.ToolTipText = "Рельсы и дороги (Ъ + колесо — смена модели)";
             // 
             // Troll_lines_Button
             // 
@@ -1373,7 +1644,7 @@ namespace Trancity
             this.Object_Button.ImageIndex = 12;
             this.Object_Button.Name = "Object_Button";
             this.Object_Button.Style = System.Windows.Forms.ToolBarButtonStyle.ToggleButton;
-            this.Object_Button.ToolTipText = "Объекты";
+            this.Object_Button.ToolTipText = "Объекты (Ъ + колесо — смена модели)";
             // 
             // toolBarButton3
             // 
@@ -1398,14 +1669,14 @@ namespace Trancity
             this.Rail_Build_Direct_Button.ImageIndex = 13;
             this.Rail_Build_Direct_Button.Name = "Rail_Build_Direct_Button";
             this.Rail_Build_Direct_Button.Style = System.Windows.Forms.ToolBarButtonStyle.ToggleButton;
-            this.Rail_Build_Direct_Button.ToolTipText = "Строить прямые участки";
+            this.Rail_Build_Direct_Button.ToolTipText = "Строить прямые участки (Enter)";
             // 
             // Rail_Build_Curve_Button
             // 
             this.Rail_Build_Curve_Button.ImageIndex = 14;
             this.Rail_Build_Curve_Button.Name = "Rail_Build_Curve_Button";
             this.Rail_Build_Curve_Button.Style = System.Windows.Forms.ToolBarButtonStyle.ToggleButton;
-            this.Rail_Build_Curve_Button.ToolTipText = "Строить поворотные участки";
+            this.Rail_Build_Curve_Button.ToolTipText = "Строить поворотные участки (Ъ + Enter)";
             // 
             // Road_Button
             // 
@@ -1419,7 +1690,7 @@ namespace Trancity
             this.Rail_Build_попутки_Button.ImageIndex = 20;
             this.Rail_Build_попутки_Button.Name = "Rail_Build_попутки_Button";
             this.Rail_Build_попутки_Button.Style = System.Windows.Forms.ToolBarButtonStyle.ToggleButton;
-            this.Rail_Build_попутки_Button.ToolTipText = "Строить попутные сплайны";
+            this.Rail_Build_попутки_Button.ToolTipText = "Попутные сплайны (З). Количество — З или Щ + 1–3";
             // 
             // Rail_Build_попутки1_Button
             // 
@@ -1444,7 +1715,7 @@ namespace Trancity
             this.Rail_Build_встречки_Button.ImageIndex = 21;
             this.Rail_Build_встречки_Button.Name = "Rail_Build_встречки_Button";
             this.Rail_Build_встречки_Button.Style = System.Windows.Forms.ToolBarButtonStyle.ToggleButton;
-            this.Rail_Build_встречки_Button.ToolTipText = "Строить встречные сплайны";
+            this.Rail_Build_встречки_Button.ToolTipText = "Встречные сплайны (Х). Количество — Х + 1–3 или Щ + 4–6";
             // 
             // Rail_Build_встречки1_Button
             // 
@@ -1510,7 +1781,7 @@ namespace Trancity
             this.Troll_lines_Flag_Button.ImageIndex = 22;
             this.Troll_lines_Flag_Button.Name = "Troll_lines_Flag_Button";
             this.Troll_lines_Flag_Button.Style = System.Windows.Forms.ToolBarButtonStyle.ToggleButton;
-            this.Troll_lines_Flag_Button.ToolTipText = "Трамвайная КС";
+            this.Troll_lines_Flag_Button.ToolTipText = "Трамвайная КС (Ъ + Enter)";
             // 
             // imageList
             // 
@@ -1580,28 +1851,28 @@ namespace Trancity
             // 
             // Objects_EditLocation_Button
             // 
-            this.Objects_EditLocation_Button.Location = new System.Drawing.Point(11, 238);
+            this.Objects_EditLocation_Button.Location = new System.Drawing.Point(11, 267);
             this.Objects_EditLocation_Button.Name = "Objects_EditLocation_Button";
             this.Objects_EditLocation_Button.Size = new System.Drawing.Size(136, 23);
             this.Objects_EditLocation_Button.TabIndex = 6;
-            this.Objects_EditLocation_Button.Text = "Изменить";
+            this.Objects_EditLocation_Button.Text = "Переместить";
             this.Objects_EditLocation_Button.UseVisualStyleBackColor = true;
             this.Objects_EditLocation_Button.Click += new System.EventHandler(this.Objects_EditLocation_Button_Click);
             // 
             // Objects_ShowLocation_Button
             // 
-            this.Objects_ShowLocation_Button.Location = new System.Drawing.Point(11, 209);
+            this.Objects_ShowLocation_Button.Location = new System.Drawing.Point(11, 238);
             this.Objects_ShowLocation_Button.Name = "Objects_ShowLocation_Button";
             this.Objects_ShowLocation_Button.Size = new System.Drawing.Size(136, 23);
             this.Objects_ShowLocation_Button.TabIndex = 5;
-            this.Objects_ShowLocation_Button.Text = "Показать";
+            this.Objects_ShowLocation_Button.Text = "Показать на карте";
             this.Objects_ShowLocation_Button.UseVisualStyleBackColor = true;
             this.Objects_ShowLocation_Button.Click += new System.EventHandler(this.Objects_ShowLocation_Button_Click);
             // 
             // Objects_Location_label
             // 
             this.Objects_Location_label.AutoSize = true;
-            this.Objects_Location_label.Location = new System.Drawing.Point(11, 193);
+            this.Objects_Location_label.Location = new System.Drawing.Point(11, 222);
             this.Objects_Location_label.Name = "Objects_Location_label";
             this.Objects_Location_label.Size = new System.Drawing.Size(111, 13);
             this.Objects_Location_label.TabIndex = 4;
@@ -1870,7 +2141,7 @@ namespace Trancity
             // 
             this.Route_label.AutoSize = true;
             this.Route_label.Location = new System.Drawing.Point(11, 20);
-            this.Route_label.Name = "Route_label";
+            this.Route_label.Name = "EditorRoute_label";
             this.Route_label.Size = new System.Drawing.Size(72, 13);
             this.Route_label.TabIndex = 1;
             this.Route_label.Text = "Маршруты:";
@@ -2126,6 +2397,7 @@ namespace Trancity
             this.Svetofor_Element_Box.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.Svetofor_Element_Box.FormattingEnabled = true;
             this.Svetofor_Element_Box.Location = new System.Drawing.Point(11, 292);
+            this.Svetofor_Element_Box.DropDownWidth = 340;
             this.Svetofor_Element_Box.Name = "Svetofor_Element_Box";
             this.Svetofor_Element_Box.Size = new System.Drawing.Size(136, 21);
             this.Svetofor_Element_Box.TabIndex = 0;
@@ -2176,7 +2448,7 @@ namespace Trancity
             this.Spline_Select_mode_Box.Name = "Spline_Select_mode_Box";
             this.Spline_Select_mode_Box.Size = new System.Drawing.Size(135, 36);
             this.Spline_Select_mode_Box.TabIndex = 9;
-            this.Spline_Select_mode_Box.Text = "Режим выбора";
+            this.Spline_Select_mode_Box.Text = "Режим удаления сплайнов";
             this.Spline_Select_mode_Box.UseVisualStyleBackColor = true;
             // 
             // Splines_Instance_Box
@@ -2430,6 +2702,7 @@ namespace Trancity
             this.Signals_Element_Box.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.Signals_Element_Box.FormattingEnabled = true;
             this.Signals_Element_Box.Location = new System.Drawing.Point(11, 220);
+            this.Signals_Element_Box.DropDownWidth = 340;
             this.Signals_Element_Box.Name = "Signals_Element_Box";
             this.Signals_Element_Box.Size = new System.Drawing.Size(136, 21);
             this.Signals_Element_Box.TabIndex = 0;
@@ -2631,6 +2904,7 @@ namespace Trancity
             this.Stops_Box.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.Stops_Box.FormattingEnabled = true;
             this.Stops_Box.Location = new System.Drawing.Point(11, 36);
+            this.Stops_Box.DropDownWidth = 136;
             this.Stops_Box.Name = "Stops_Box";
             this.Stops_Box.Size = new System.Drawing.Size(136, 21);
             this.Stops_Box.TabIndex = 0;
@@ -2638,9 +2912,9 @@ namespace Trancity
             // 
             // Stops_Multi_Spline_Box
             // 
-            this.Stops_Multi_Spline_Box.Location = new System.Drawing.Point(11, 442);
+            this.Stops_Multi_Spline_Box.Location = new System.Drawing.Point(11, 487);
             this.Stops_Multi_Spline_Box.Name = "Stops_Multi_Spline_Box";
-            this.Stops_Multi_Spline_Box.Size = new System.Drawing.Size(155, 100);
+            this.Stops_Multi_Spline_Box.Size = new System.Drawing.Size(136, 65);
             this.Stops_Multi_Spline_Box.TabIndex = 15;
             this.Stops_Multi_Spline_Box.Text = "Привязать несколько\r\nсплайнов к остановке";
             this.Stops_Multi_Spline_Box.UseVisualStyleBackColor = true;
@@ -2750,21 +3024,27 @@ namespace Trancity
             this.Sizable_Panel.Name = "Sizable_Panel";
             this.Sizable_Panel.Size = new System.Drawing.Size(200, 100);
             this.Sizable_Panel.TabIndex = 3;
-            this.Sizable_Panel.SizeChanged += new System.EventHandler(this.RefreshPanelSize);
+
             // 
             // openFileDialog
             // 
             this.openFileDialog.DefaultExt = "city";
-            this.openFileDialog.Filter = "Города Trancity (*.city)|*.city|Все файлы (*.*)|*.*";
+            this.openFileDialog.Filter = CityPackage.EditorFilter;
             this.openFileDialog.InitialDirectory = "..\\Cities";
             this.openFileDialog.Title = "Открыть город";
             // 
             // saveFileDialog
             // 
             this.saveFileDialog.DefaultExt = "city";
-            this.saveFileDialog.Filter = "Города Trancity (*.city)|*.city";
+            this.saveFileDialog.Filter = Localization.Ui("CityFilter", "Города Trancity (*.city)|*.city", "Trancity cities (*.city)|*.city");
+            this.saveFileDialog.FileOk += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+            {
+                if (!CityPackage.IsZip(saveFileDialog.FileName)) return;
+                e.Cancel = true;
+                MessageBox.Show(this, Localization.Ui("CityOnly", "Сохраните город в формате .city. Исходный ZIP останется без изменений.", "Save the city as a .city file. The original ZIP will remain unchanged."));
+            };
             this.saveFileDialog.InitialDirectory = "..\\Cities";
-            this.saveFileDialog.Title = "Сохранить город";
+            this.saveFileDialog.Title = Localization.Ui("SaveCity", "Сохранить город", "Save city");
             // 
             // edit_panel
             // 
@@ -2814,7 +3094,7 @@ namespace Trancity
             this.RollingStockBox.Name = "RollingStockBox";
             this.RollingStockBox.Size = new System.Drawing.Size(136, 21);
             this.RollingStockBox.TabIndex = 9;
-            this.RollingStockBox.SelectedIndexChanged += new System.EventHandler(this.RollingStockBox_SelectedIndexChanged);
+            this.RollingStockBox.SelectionChangeCommitted += new System.EventHandler(this.RollingStockBox_SelectionChangeCommitted);
             // 
             // Transport_label
             // 

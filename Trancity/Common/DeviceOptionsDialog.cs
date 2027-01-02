@@ -112,7 +112,7 @@ namespace Common
 			this.Size_y_UpDown.Value = new decimal(new int[4] { 240, 0, 0, 0 });
 			this.OK_Button.Anchor = System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right;
 			this.OK_Button.DialogResult = System.Windows.Forms.DialogResult.OK;
-			this.OK_Button.Location = new System.Drawing.Point(123, 148);
+			this.OK_Button.Location = new System.Drawing.Point(273, 148);
 			this.OK_Button.Name = "OK_Button";
 			this.OK_Button.Size = new System.Drawing.Size(75, 23);
 			this.OK_Button.TabIndex = 8;
@@ -120,14 +120,14 @@ namespace Common
 			this.OK_Button.Click += new System.EventHandler(OK_Button_Click);
 			this.Cancel_Button.Anchor = System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right;
 			this.Cancel_Button.DialogResult = System.Windows.Forms.DialogResult.Cancel;
-			this.Cancel_Button.Location = new System.Drawing.Point(211, 148);
+			this.Cancel_Button.Location = new System.Drawing.Point(361, 148);
 			this.Cancel_Button.Name = "Cancel_Button";
 			this.Cancel_Button.Size = new System.Drawing.Size(75, 23);
 			this.Cancel_Button.TabIndex = 8;
 			this.Cancel_Button.Text = "Cancel";
 			this.VSync_CheckBox.Location = new System.Drawing.Point(14, 124);
 			this.VSync_CheckBox.Name = "VSync_CheckBox";
-			this.VSync_CheckBox.Size = new System.Drawing.Size(135, 24);
+			this.VSync_CheckBox.Size = new System.Drawing.Size(300, 24);
 			this.VSync_CheckBox.TabIndex = 9;
 			this.VSync_CheckBox.Text = "VSync";
 			this.VSync_CheckBox.UseVisualStyleBackColor = true;
@@ -135,7 +135,7 @@ namespace Common
 			this.Devices_ComboBox.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
 			this.Devices_ComboBox.Location = new System.Drawing.Point(158, 14);
 			this.Devices_ComboBox.Name = "Devices_ComboBox";
-			this.Devices_ComboBox.Size = new System.Drawing.Size(128, 21);
+			this.Devices_ComboBox.Size = new System.Drawing.Size(278, 21);
 			this.Devices_ComboBox.TabIndex = 10;
 			this.Devices_BindingSource.CurrentChanged += new System.EventHandler(Devices_BindingSourceCurrentChanged);
 			this.VertexProcessing_ComboBox.DataSource = this.VertexProcessing_BindingSource;
@@ -154,7 +154,7 @@ namespace Common
 			base.AcceptButton = this.OK_Button;
 			this.AutoScaleBaseSize = new System.Drawing.Size(6, 14);
 			base.CancelButton = this.Cancel_Button;
-			base.ClientSize = new System.Drawing.Size(306, 192);
+			base.ClientSize = new System.Drawing.Size(456, 192);
 			base.ControlBox = false;
 			base.Controls.Add(this.VertexProcessing_ComboBox);
 			base.Controls.Add(this.VertexProcessing_Label);
@@ -185,29 +185,24 @@ namespace Common
         public DeviceOptionsDialog(string filename)
         {
             InitializeComponent();
+            VisibleChanged += delegate
+            {
+                if (!Visible) return;
+                // При повторном показе после смены языка обновляем текст сохранённых значений.
+                VertexProcessing_ComboBox.FormattingEnabled = false;
+                VertexProcessing_ComboBox.FormattingEnabled = true;
+            };
+            VertexProcessing_ComboBox.Format += delegate(object sender, ListControlConvertEventArgs e)
+            {
+                switch (Convert.ToString(e.ListItem))
+                {
+                    case "Hardware": e.Value = Trancity.Localization.Ui("VertexHardware", "Аппаратная", "Hardware"); break;
+                    case "Software": e.Value = Trancity.Localization.Ui("VertexSoftware", "Программная", "Software"); break;
+                    case "Mixed": e.Value = Trancity.Localization.Ui("VertexMixed", "Смешанная", "Mixed"); break;
+                }
+            };
             this.filename = filename;
-            subj = LoadDeviceOptions(filename);
-
-            // ★ Нормализуем subj ДО привязки DataSource,
-            //   чтобы RefreshScreenModes увидел корректные fullscreenX/Y.
-            int defW = Screen.PrimaryScreen.Bounds.Width;
-            int defH = Screen.PrimaryScreen.Bounds.Height;
-
-            if (subj.windowedX <= 0 || subj.windowedY <= 0
-                || (subj.windowedX == 800 && subj.windowedY == 600)
-                || (subj.windowedX == 640 && subj.windowedY == 480))
-            {
-                subj.windowedX = defW;
-                subj.windowedY = defH;
-            }
-            if (subj.fullscreenX <= 0 || subj.fullscreenY <= 0
-                || (subj.fullscreenX == 800 && subj.fullscreenY == 600)
-                || (subj.fullscreenX == 640 && subj.fullscreenY == 480))
-            {
-                subj.fullscreenX = defW;
-                subj.fullscreenY = defH;
-            }
-
+            subj = ReadDisplaySettings(filename);
             // ★ Режим (окно/полный экран) ставим ДО DataSource — иначе
             //   Radio_CheckedChanged дёрнется повторно и AdapterMode_ComboBox
             //   окажется в неправильном состоянии.
@@ -269,6 +264,33 @@ namespace Common
             if (sa < sb) return -1;
             if (sa > sb) return 1;
             return 0;
+        }
+
+        public static DeviceOptions ReadDisplaySettings(string filename)
+        {
+            DeviceOptions subj = LoadDeviceOptions(filename);
+
+            // ★ Нормализуем subj ДО привязки DataSource,
+            //   чтобы RefreshScreenModes увидел корректные fullscreenX/Y.
+            int defW = Screen.PrimaryScreen.Bounds.Width;
+            int defH = Screen.PrimaryScreen.Bounds.Height;
+
+            if (subj.windowedX <= 0 || subj.windowedY <= 0
+                || (subj.windowedX == 800 && subj.windowedY == 600)
+                || (subj.windowedX == 640 && subj.windowedY == 480))
+            {
+                subj.windowedX = defW;
+                subj.windowedY = defH;
+            }
+            if (subj.fullscreenX <= 0 || subj.fullscreenY <= 0
+                || (subj.fullscreenX == 800 && subj.fullscreenY == 600)
+                || (subj.fullscreenX == 640 && subj.fullscreenY == 480))
+            {
+                subj.fullscreenX = defW;
+                subj.fullscreenY = defH;
+            }
+
+            return subj;
         }
 
         public static DeviceOptions LoadDeviceOptions(string filename)

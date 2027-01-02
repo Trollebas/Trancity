@@ -38,8 +38,8 @@ namespace Trancity
 					_parent.мир.listДороги.Add(_roads[i]);
 				}
 				_parent.мир.InvalidateRoadsCache();
-				_parent.мир.ОбновитьВсеСвязиДорог();
-				_parent.UpdateSplinesList();
+				MapGrid.Connect(_parent.мир.ВсеДороги, _roads);
+				_parent.UpdateSplineTail(_roads, true);
 			}
 
 			public override void Undo()
@@ -49,8 +49,8 @@ namespace Trancity
 					_parent.мир.listДороги.Remove(_roads[num]);
 				}
 				_parent.мир.InvalidateRoadsCache();
-				_parent.мир.ОбновитьВсеСвязиДорог();
-				_parent.UpdateSplinesList();
+				MapGrid.Connect(_parent.мир.ВсеДороги, _roads);
+				_parent.UpdateSplineTail(_roads, false);
 			}
 		}
 
@@ -81,7 +81,7 @@ namespace Trancity
 				}
 				_parent.мир.listДороги.RemoveAt(_index);
 				_parent.мир.InvalidateRoadsCache();
-				_parent.мир.ОбновитьВсеСвязиДорог();
+				MapGrid.Connect(_parent.мир.ВсеДороги, new[] { _road });
 				_parent.UpdateSplinesList();
 			}
 
@@ -89,7 +89,7 @@ namespace Trancity
 			{
 				_parent.мир.listДороги.Insert(_index, _road);
 				_parent.мир.InvalidateRoadsCache();
-				_parent.мир.ОбновитьВсеСвязиДорог();
+				MapGrid.Connect(_parent.мир.ВсеДороги, new[] { _road });
 				_parent.UpdateSplinesList();
 			}
 		}
@@ -651,7 +651,7 @@ namespace Trancity
 				int num2 = num + 1;
 				if (_parent.выбранный_маршрут == route)
 				{
-					_parent.Route_Runs_Box.Items.Insert(num, "Рейс " + num2);
+					_parent.Route_Runs_Box.Items.Insert(num, Localization.Ui("TripPrefix", "Рейс ", "Trip ") + num2);
 					_parent.Route_Runs_Box.SelectedIndex = num;
 					_parent.Narad_Runs_Box_SelectedIndexChanged(null, new EventArgs());
 				}
@@ -750,7 +750,7 @@ namespace Trancity
 					route.parkTrips.Add(trip);
 					if (_parent.выбранный_маршрут == route)
 					{
-						_parent.Route_Runs_Box.Items.Add("Парковый рейс " + route.parkTrips.Count);
+						_parent.Route_Runs_Box.Items.Add(Localization.Ui("DepotTripPrefix", "Парковый рейс ", "Depot trip ") + route.parkTrips.Count);
 						_parent.Route_Runs_Box.SelectedIndex = _parent.Route_Runs_Box.Items.Count - 1;
 					}
 					return;
@@ -761,7 +761,7 @@ namespace Trancity
 				if (_parent.выбранный_маршрут == route)
 				{
 					int num = route.trips.Count - 1;
-					_parent.Route_Runs_Box.Items.Insert(num, "Рейс " + (num + 1));
+					_parent.Route_Runs_Box.Items.Insert(num, Localization.Ui("TripPrefix", "Рейс ", "Trip ") + (num + 1));
 					_parent.Route_Runs_Box.SelectedIndex = num;
 				}
 			}
@@ -869,7 +869,7 @@ namespace Trancity
 				idx = order.рейсы.Length - 1;
 				if (order == _parent.выбранный_наряд)
 				{
-					_parent.Narad_Runs_Box.Items.Add("Рейс " + (idx + 1));
+					_parent.Narad_Runs_Box.Items.Add(Localization.Ui("TripPrefix", "Рейс ", "Trip ") + (idx + 1));
 					_parent.Narad_Runs_Box.SelectedIndex = _parent.Narad_Runs_Box.Items.Count - 1;
 				}
 			}
@@ -919,7 +919,7 @@ namespace Trancity
 				order.рейсы = list.ToArray();
 				if (order == _parent.выбранный_наряд)
 				{
-					_parent.Narad_Runs_Box.Items.Insert(idx, "Рейс " + (idx + 1));
+					_parent.Narad_Runs_Box.Items.Insert(idx, Localization.Ui("TripPrefix", "Рейс ", "Trip ") + (idx + 1));
 					_parent.Narad_Runs_Box.SelectedIndex = idx;
 				}
 			}
@@ -936,7 +936,7 @@ namespace Trancity
 				List<Сигнальная_система> list = new List<Сигнальная_система>(_parent.мир.сигнальныеСистемы);
 				list.Add(signalSystem);
 				_parent.мир.сигнальныеСистемы = list.ToArray();
-				_parent.Signals_Box.Items.Add("Система " + list.Count);
+				_parent.Signals_Box.Items.Add(Localization.Ui("System", "Система ", "System ") + list.Count);
 				_parent.Signals_Box.SelectedIndex = _parent.Signals_Box.Items.Count - 1;
 			}
 
@@ -977,7 +977,7 @@ namespace Trancity
 				List<Сигнальная_система> list = new List<Сигнальная_система>(_parent.мир.сигнальныеСистемы);
 				list.Insert(idx, signalSystem);
 				_parent.мир.сигнальныеСистемы = list.ToArray();
-				_parent.Signals_Box.Items.Add("Система " + (idx + 1));
+				_parent.Signals_Box.Items.Add(Localization.Ui("System", "Система ", "System ") + (idx + 1));
 				_parent.Signals_Box.SelectedIndex = idx;
 			}
 		}
@@ -1207,7 +1207,7 @@ namespace Trancity
 				List<Светофорная_система> list = new List<Светофорная_система>(_parent.мир.светофорныеСистемы);
 				list.Add(lightSystem);
 				_parent.мир.светофорныеСистемы = list.ToArray();
-				_parent.Svetofor_Box.Items.Add("Система " + list.Count);
+				_parent.Svetofor_Box.Items.Add(Localization.Ui("System", "Система ", "System ") + list.Count);
 				_parent.Svetofor_Box.SelectedIndex = _parent.Svetofor_Box.Items.Count - 1;
 			}
 
@@ -1248,7 +1248,7 @@ namespace Trancity
 				List<Светофорная_система> list = new List<Светофорная_система>(_parent.мир.светофорныеСистемы);
 				list.Insert(idx, lightSystem);
 				_parent.мир.светофорныеСистемы = list.ToArray();
-				_parent.Svetofor_Box.Items.Add("Система " + (idx + 1));
+				_parent.Svetofor_Box.Items.Add(Localization.Ui("System", "Система ", "System ") + (idx + 1));
 				_parent.Svetofor_Box.SelectedIndex = idx;
 			}
 		}
@@ -1469,7 +1469,7 @@ namespace Trancity
 			public override void Do()
 			{
 				_parent.мир.объекты.Add(_object);
-				_parent.UpdateObjectsList();
+				_parent.UpdateObjectsList(_parent.мир.объекты.Count - 1);
 				_parent.Objects_Instance_Box.SelectedIndex = _parent.Objects_Instance_Box.Items.Count - 1;
 			}
 
@@ -1481,7 +1481,7 @@ namespace Trancity
 					throw new InvalidOperationException("Objects array does not ends with added object");
 				}
 				_parent.мир.объекты.RemoveAt(num);
-				_parent.UpdateObjectsList();
+				_parent.UpdateObjectsList(_parent.мир.объекты.Count - 1);
 			}
 		}
 
@@ -1505,12 +1505,14 @@ namespace Trancity
 			{
 				if (_isDone)
 				{
-					_object.Position3D = _newPos;
+					_parent.objectGrid = null;
+                    _object.Position3D = _newPos;
 					_object.angle0 = _newAngle;
 				}
 				else
 				{
-					_newPos = _object.Position3D;
+					_parent.objectGrid = null;
+                    _newPos = _object.Position3D;
 					_newAngle = _object.direction;
 					_isDone = true;
 				}
@@ -1518,7 +1520,8 @@ namespace Trancity
 
 			public override void Undo()
 			{
-				_object.Position3D = _initialPos;
+				_parent.objectGrid = null;
+                _object.Position3D = _initialPos;
 				_object.angle0 = _initialAngle;
 			}
 		}
@@ -1534,13 +1537,13 @@ namespace Trancity
 			{
 				_object = _parent.мир.объекты[_index];
 				_parent.мир.объекты.RemoveAt(_index);
-				_parent.UpdateObjectsList();
+				_parent.UpdateObjectsList(_index);
 			}
 
 			public override void Undo()
 			{
 				_parent.мир.объекты.Insert(_index, _object);
-				_parent.UpdateObjectsList();
+				_parent.UpdateObjectsList(_index);
 			}
 		}
 	}

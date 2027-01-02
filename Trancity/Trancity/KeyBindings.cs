@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
 using Common;
@@ -39,6 +39,8 @@ namespace Trancity
 	/// </summary>
 	public static class KeyBindings
 	{
+        public static bool DisableTooltips { get; private set; }
+        public static bool DisableZipConfirmation { get; private set; }
         private const string FileName = "options.ini";
 
         private static readonly List<KeyBinding> _all = new List<KeyBinding>();
@@ -73,7 +75,8 @@ namespace Trancity
 		private static readonly KeyBinding _bPower        = Reg("Power",             "Питание (вкл/выкл)",       Key.Y);
 		private static readonly KeyBinding _bDoorsDriver  = Reg("DoorsDriver",       "Двери водителя",           Key.S);
 		private static readonly KeyBinding _bDoorsAll     = Reg("DoorsAll",          "Все двери",                Key.D);
-		private static readonly KeyBinding _bStandBrake   = Reg("StandBrake",        "Стояночный тормоз",        Key.B);
+		private static readonly KeyBinding _bReturnToRoad = Reg("ReturnToRoad", "Возврат на дорогу", Key.R);
+        private static readonly KeyBinding _bStandBrake   = Reg("StandBrake",        "Стояночный тормоз",        Key.B);
 		private static readonly KeyBinding _bHeadlights   = Reg("Headlights",        "Фары",                     Key.F);
 
 		// ---------- Трамвай ----------
@@ -108,9 +111,9 @@ namespace Trancity
 
         // ---------- Джойстик: сервисные кнопки ----------
         private static readonly KeyBinding _bJoyAttach =
-            Reg("JoystickAttach", "Джойстик: привязка к ТС", Key.Unknown, 8);
+            Reg("JoystickAttach", "Джойстик: привязка к ТС", Key.Unknown, -1);
         private static readonly KeyBinding _bJoyLookMod =
-            Reg("JoystickLookModifier", "Джойстик: модификатор обзора", Key.Unknown, 4);
+            Reg("JoystickLookModifier", "Джойстик: модификатор обзора", Key.Unknown, -1);
         private static readonly KeyBinding _bJoyLookAct =
             Reg("JoystickLookActivate", "Джойстик: активировать обзор", Key.Unknown, -1);
 
@@ -209,9 +212,12 @@ namespace Trancity
 			try
 			{
 				string path = System.IO.Path.Combine(Application.StartupPath, FileName);
-				if (!System.IO.File.Exists(path)) return;
+                DisableTooltips = DisableZipConfirmation = false;
+                if (!System.IO.File.Exists(path)) return;
 				using (var ini = new Ini(path, StreamWorkMode.Read))
 				{
+                    DisableTooltips = ini.ReadBool("Common", "DisableTooltips", false);
+                    DisableZipConfirmation = ini.ReadBool("Common", "DisableZipConfirmation", false);
 					// глобальные клавиши (старый формат, [Keys])
 					foreach (var b in _all)
 					{
@@ -229,7 +235,10 @@ namespace Trancity
 		/// <summary>
 		/// Сохраняет привязки в options.ini.
 		/// </summary>
-		public static void Save()
+		public static bool Save() => Save(DisableTooltips);
+
+        public static bool Save(bool disableTooltips) => Save(disableTooltips, DisableZipConfirmation);
+        public static bool Save(bool disableTooltips, bool disableZipConfirmation)
 		{
 			try
 			{
@@ -239,9 +248,15 @@ namespace Trancity
 					foreach (var b in _all) ini.Write("Keys", b.Name, b.Current.ToString());
 					// ★ персональные привязки игроков
 					PlayerBindingsStore.SaveToIni(ini);
+                    if (!ini.WriteFailed) ini.Write("Common", "DisableTooltips", disableTooltips);
+                    if (!ini.WriteFailed) ini.Write("Common", "DisableZipConfirmation", disableZipConfirmation);
+                    if (ini.WriteFailed) throw new System.IO.IOException(path);
+                    DisableZipConfirmation = disableZipConfirmation;
+                    DisableTooltips = disableTooltips;
+                    return true;
 				}
 			}
-			catch (Exception ex) { Logger.Log("KeyBindings", "Save failed: " + ex.Message); }
+			catch (Exception ex) { Logger.Log("KeyBindings", "Save failed: " + ex.Message); return false; }
 		}
 	}
 }

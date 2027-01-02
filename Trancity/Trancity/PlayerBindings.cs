@@ -34,6 +34,24 @@ namespace Trancity
             }
         }
 
+        public bool Pressed(string action, FilteredKeyboardState keyboard, FilteredJoystickState pad, bool held = false)
+        {
+            int index = KeyBindings.IndexOf(action);
+            if (index < 0) return false;
+            int button = JoystickButtons[index];
+            if (pad != null && button >= 0 && pad[button, !held]) return true;
+            Key key = Keyboard[index];
+            return keyboard != null && key != Key.Unknown &&
+                   (held ? keyboard.IsDirtyPressed(key) : keyboard[key]);
+        }
+
+        public void AssignButton(int index, int button)
+        {
+            for (int i = 0; i < JoystickButtons.Length; i++)
+                if (JoystickButtons[i] == button) JoystickButtons[i] = -1;
+            JoystickButtons[index] = button;
+        }
+
         public void ResetToDefaults()
         {
             for (int i = 0; i < KeyBindings.All.Count; i++)
@@ -101,6 +119,7 @@ namespace Trancity
                 {
                     var b = KeyBindings.All[i];
                     string k = ini.Read(sect, b.Name, "");
+                    _players[p].Keyboard[i] = b.Current;
                     if (!string.IsNullOrEmpty(k))
                     {
                         try { _players[p].Keyboard[i] = (Key)Enum.Parse(typeof(Key), k, true); }
@@ -108,7 +127,15 @@ namespace Trancity
                     }
                     string j = ini.Read(sect, b.Name + "_JS", "");
                     int btn;
-                    if (int.TryParse(j, out btn)) _players[p].JoystickButtons[i] = btn;
+                    _players[p].JoystickButtons[i] = int.TryParse(j, out btn) &&
+                        btn >= 0 && btn < FilteredJoystickState.Max_Available_Buttons ? btn : -1;
+                }
+                // Старые профили могли назначать обзор и привязку поверх кнопок транспорта.
+                foreach (string action in new[] { "JoystickAttach", "JoystickLookModifier", "JoystickLookActivate" })
+                {
+                    int i = KeyBindings.IndexOf(action);
+                    int[] buttons = _players[p].JoystickButtons;
+                    if (buttons[i] >= 0 && Array.IndexOf(buttons, buttons[i]) != i) buttons[i] = -1;
                 }
                 _players[p].SteerAxis      = ini.ReadInt (sectA, "SteerAxis", 0);
                 _players[p].SteerInvert    = ini.ReadBool(sectA, "SteerInvert", false);
@@ -142,6 +169,31 @@ namespace Trancity
         }
 
         /// <summary>Возвращает значение оси по её индексу из JoystickState.</summary>
+        internal static double SteeringAngle(double axis)
+        {
+            double x = Math.Max(-1, Math.Min(1, axis));
+            return x * (0.65 + 0.35 * x * x) * (Math.PI / 4);
+        }
+
+        internal static void Pedals(PlayerBindings pb, double gas, double stop, out double throttle, out double brake)
+        {
+            if (pb.ThrottleAxis >= 0 && pb.ThrottleAxis == pb.BrakeAxis)
+            {
+                // На общей оси направление задаёт инверсия газа.
+                throttle = Math.Max(0, gas);
+                brake = Math.Max(0, -gas);
+                return;
+            }
+            throttle = pb.ThrottleAxis < 0 ? 0 : (gas + 1) / 2;
+            brake = pb.BrakeAxis < 0 ? 0 : (stop + 1) / 2;
+        }
+
+        internal static void ReadPedals(JoystickState js, PlayerBindings pb, out double throttle, out double brake)
+        {
+            Pedals(pb, GetAxisValue(js, pb.ThrottleAxis, pb.ThrottleInvert) / (double)MyDirectInput.AxisRange,
+                GetAxisValue(js, pb.BrakeAxis, pb.BrakeInvert) / (double)MyDirectInput.AxisRange, out throttle, out brake);
+        }
+
         public static int GetAxisValue(JoystickState js, int axisIndex, bool invert)
         {
             int v;

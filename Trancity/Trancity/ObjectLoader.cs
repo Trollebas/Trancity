@@ -14,13 +14,29 @@ namespace Trancity
 		static ObjectLoader()
 		{
 			objects = new List<ObjectModel>[4];
-			XmlDocument xmlDocument = new XmlDocument();
-			string path = Application.StartupPath + "\\Data\\Objects\\";
 			for (int i = 0; i < objects.Length; i++) objects[i] = new List<ObjectModel>();
+            Reload();
+        }
+
+        private static string loadedRoot;
+        private static bool loadedEditorOnly;
+
+        internal static void Reload()
+        {
+            // При первом обращении каталог уже прочитал статический конструктор.
+            string root = CityPackage.Root ?? Application.StartupPath;
+            if (loadedRoot == root && loadedEditorOnly == CityPackage.EditorOnly) return;
+            loadedRoot = root;
+            loadedEditorOnly = CityPackage.EditorOnly;
+            foreach (var list in objects) list.Clear();
+            string path = CityPackage.Data("Objects");
+            if (!Directory.Exists(path)) return;
+            XmlDocument xmlDocument = new XmlDocument { XmlResolver = null };
 			string[] directories = Directory.GetDirectories(path);
 			for (int j = 0; j < directories.Length; j++)
 			{
 				string text = directories[j] + "\\";
+                if (Path.GetFileName(directories[j]).Equals("Signal_control", StringComparison.OrdinalIgnoreCase)) continue;
 				try { xmlDocument.Load(text + "object.xml"); }
 				catch { Logger.Log("ObjectLoader", "object.xml not found in directory " + text); continue; }
 

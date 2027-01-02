@@ -12,7 +12,7 @@ namespace Trancity
 
 		public Положение положение;
 
-		public string Filename => model.filename;
+		public string Filename => model?.filename ?? string.Empty;
 
 		public virtual int MatricesCount
 		{
@@ -47,7 +47,15 @@ namespace Trancity
 			return Matrix.RotationY(0f - (float)положение.Направление) * Matrix.Translation((float)координаты.x, (float)(координаты.y + положение.высота), (float)координаты.z);
 		}
 
-		public void CreateBoundingSphere()
+		protected void SwapSignal(BaseSignal temp)
+        {
+            SwapGeometry(temp);
+            SwapField(ref model, ref temp.model);
+            SwapField(ref name, ref temp.name);
+            CreateBoundingSphere();
+        }
+
+        public void CreateBoundingSphere()
 		{
 			if (model != null)
 			{

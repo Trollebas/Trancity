@@ -50,7 +50,7 @@ namespace Trancity
 			рейс.InitTripStopList();
 			if ((typeOfTransport == 2 && Модели.Автобусы.Count == 0) || (typeOfTransport == 1 && Модели.Троллейбусы.Count == 0) || (typeOfTransport == 0 && Модели.Трамваи.Count == 0))
 			{
-				MessageBox.Show(this, $"No models type {typeOfTransport.ToString()} found!", "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+				MessageBox.Show(this, string.Format(Localization.Ui("NoVehicleModels", "Для выбранного вида транспорта не найдено моделей (тип {0}).", "No models found for the selected vehicle type ({0})."), typeOfTransport), "Transedit", MessageBoxButtons.OK, MessageBoxIcon.Hand);
 				return;
 			}
 			switch (typeOfTransport)

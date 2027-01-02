@@ -1,4 +1,4 @@
-using Common;
+﻿using Common;
 using Engine;
 using System;
 using System.Collections.Generic;
@@ -11,6 +11,20 @@ namespace Trancity
 	public static class Localization
 	{
 		public static ПсевдоЛокализация current_;
+
+        internal static string Hud(string key, string ru, string en)
+        {
+            string value;
+            if (current_.HudStrings != null && current_.HudStrings.TryGetValue(key, out value)) return value;
+            return string.Equals(current_.name, "English", StringComparison.OrdinalIgnoreCase) ? en : ru;
+        }
+
+        internal static string Ui(string key, string ru, string en)
+        {
+            string value;
+            if (current_.UiStrings != null && current_.UiStrings.TryGetValue(key, out value)) return value;
+            return string.Equals(current_.name, "English", StringComparison.OrdinalIgnoreCase) ? en : ru;
+        }
 
 		public static readonly List<ПсевдоЛокализация> localizations;
 
@@ -34,20 +48,28 @@ namespace Trancity
             string[] files = Directory.GetFiles(text);
             foreach (string text2 in files)
             {
-                if (Path.GetExtension(text2) != ".xml")
+                if (!string.Equals(Path.GetExtension(text2), ".xml", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
                 try
                 {
                     XmlDocument xmlDocument = Xml.TryOpenDocument(text2);
-                    if (xmlDocument == null) continue;
+                    if (xmlDocument == null)
+                    {
+                        Logger.Log("Localization", "Cannot read XML: " + text2);
+                        continue;
+                    }
 
                     // ★ 2. Безопасный поиск корня
                     XmlElement root = xmlDocument.DocumentElement;
                     if (root == null) continue;
-                    XmlElement xmlElement = root["Localization"];
-                    if (xmlElement == null) continue;
+                    XmlElement xmlElement = root.Name == "Localization" ? root : root["Localization"];
+                    if (xmlElement == null)
+                    {
+                        Logger.Log("Localization", "Missing Localization section: " + text2);
+                        continue;
+                    }
 
                     ПсевдоЛокализация item = new ПсевдоЛокализация
                     {
@@ -58,10 +80,28 @@ namespace Trancity
                         ControlActions = new Dictionary<string, string>()
                     };
 
+                    item.UiStrings = new Dictionary<string, string>();
+                    item.HudStrings = new Dictionary<string, string>();
+                    // Старые файлы содержат все строки в Interface. Новые разделы имеют приоритет.
+                    foreach (string section in new[] { "Interface", "CommonText", "OptionsText", "CityFiles",
+                        "ZipArchive", "EditorText", "EditorHints", "EditorMessages", "StopBoard", "NetworkText", "StartupText", "GameDebug", "GameHUD" })
+                    {
+                        XmlElement group = xmlElement[section];
+                        if (group == null) continue;
+                        foreach (XmlNode node in group.ChildNodes)
+                        {
+                            if (!(node is XmlElement)) continue;
+                            bool hud = section == "GameHUD" || section == "GameDebug" || (section == "Interface" &&
+                                node.Name.StartsWith("Hud", StringComparison.Ordinal));
+                            var target = hud ? item.HudStrings : item.UiStrings;
+                            target[node.Name] = node.InnerText;
+                        }
+                    }
+
                     // ★ 3. Если секции нет — создаем пустую заглушку
                     XmlElement xmlElement2 = xmlElement["Reserve"] ?? xmlDocument.CreateElement("Reserve");
                     XmlElement xmlElement3 = xmlElement["Messages"] ?? xmlDocument.CreateElement("Messages");
-                    XmlElement xmlElement4 = xmlElement["Forms"];
+
                     XmlElement xmlElement5 = xmlElement["Menu_Editor"];
                     XmlElement xmlElement6 = xmlElement["Tips"];
                     XmlElement xmlElement7 = xmlElement["General"] ?? xmlDocument.CreateElement("General");
@@ -81,7 +121,9 @@ namespace Trancity
                     item.random_bus = Xml.GetString(xmlElement2["Random_bus"], "Случайный автобус");
 
                     // --- Заполнение General ---
-                    item.name_game = Xml.GetString(xmlElement7["Name_game"], "Trancity");
+                    item.name_game = System.Text.RegularExpressions.Regex.Replace(
+                        Xml.GetString(xmlElement7["Name_game"], "Trancity"),
+                        @"(?i)\b(64x|32x|86x|x64|x86)\s*$", System.IntPtr.Size == 8 ? "x64" : "x86");
                     item.load_city_title = Xml.GetString(xmlElement7["Load_city_title"], "Загружается карта");
                     item.name_editor = Xml.GetString(xmlElement7["Name_editor"], "Transedit");
 
@@ -123,24 +165,25 @@ namespace Trancity
                     item.Hint_key_unsupported = Xml.GetString(xmlElement2["Hint_key_unsupported"], "Эта клавиша не поддерживается...");
                     item.Hint_no_joystick = Xml.GetString(xmlElement2["Hint_no_joystick"], "Джойстик не найден...");
                     item.Axis_not_assigned = Xml.GetString(xmlElement2["Axis_not_assigned"], "— не назначена —");
-                    item.AxisInvert_Label = Xml.GetString(xmlElement2["AxisInvert_Label"], "Инвертировать");
+                    XmlElement controlsForm = xmlElement["ControlForms"] ?? xmlDocument.CreateElement("ControlForms");
+                    item.AxisInvert_Label = Xml.GetString(controlsForm["AxisInvert_Label"] ?? xmlElement2["AxisInvert_Label"], "Инвертировать");
 
                     item.Player_word = Xml.GetString(xmlElement2["Player_word"], "Игрок");
-                    item.Tab_Keyboard = Xml.GetString(xmlElement2["Tab_Keyboard"], "Клавиатура");
-                    item.Tab_Joystick = Xml.GetString(xmlElement2["Tab_Joystick"], "Джойстик / Руль");
-                    item.ActionColumn = Xml.GetString(xmlElement2["ActionColumn"], "Действие");
-                    item.KeyColumn = Xml.GetString(xmlElement2["KeyColumn"], "Клавиша");
-                    item.JoyBtnColumn = Xml.GetString(xmlElement2["JoyBtnColumn"], "Кнопка");
-                    item.Axes_Group = Xml.GetString(xmlElement2["Axes_Group"], "Оси (руль / педали)");
-                    item.AxisSteer_Label = Xml.GetString(xmlElement2["AxisSteer_Label"], "Руль:");
-                    item.AxisThrottle_Label = Xml.GetString(xmlElement2["AxisThrottle_Label"], "Газ:");
-                    item.AxisBrake_Label = Xml.GetString(xmlElement2["AxisBrake_Label"], "Тормоз:");
-                    item.Assign_Button = Xml.GetString(xmlElement2["Assign_Button"], "Назначить клавишу");
-                    item.AssignJoy_Button = Xml.GetString(xmlElement2["AssignJoy_Button"], "Назначить кнопку");
-                    item.Defaults_Button = Xml.GetString(xmlElement2["Defaults_Button"], "По умолчанию");
-                    item.Reset_Button = Xml.GetString(xmlElement2["Reset_Button"], "Отменить");
-                    item.Save_Button = Xml.GetString(xmlElement2["Save_Button"], "Сохранить");
-                    item.Close_Button = Xml.GetString(xmlElement2["Close_Button"], "Закрыть");
+                    item.Tab_Keyboard = Xml.GetString(controlsForm["Tab_Keyboard"] ?? xmlElement2["Tab_Keyboard"], "Клавиатура");
+                    item.Tab_Joystick = Xml.GetString(controlsForm["Tab_Joystick"] ?? xmlElement2["Tab_Joystick"], "Джойстик / Руль");
+                    item.ActionColumn = Xml.GetString(controlsForm["ActionColumn"] ?? xmlElement2["ActionColumn"], "Действие");
+                    item.KeyColumn = Xml.GetString(controlsForm["KeyColumn"] ?? xmlElement2["KeyColumn"], "Клавиша");
+                    item.JoyBtnColumn = Xml.GetString(controlsForm["JoyBtnColumn"] ?? xmlElement2["JoyBtnColumn"], "Кнопка");
+                    item.Axes_Group = Xml.GetString(controlsForm["Axes_Group"] ?? xmlElement2["Axes_Group"], "Оси (руль / педали)");
+                    item.AxisSteer_Label = Xml.GetString(controlsForm["AxisSteer_Label"] ?? xmlElement2["AxisSteer_Label"], "Руль:");
+                    item.AxisThrottle_Label = Xml.GetString(controlsForm["AxisThrottle_Label"] ?? xmlElement2["AxisThrottle_Label"], "Газ:");
+                    item.AxisBrake_Label = Xml.GetString(controlsForm["AxisBrake_Label"] ?? xmlElement2["AxisBrake_Label"], "Тормоз:");
+                    item.Assign_Button = Xml.GetString(controlsForm["Assign_Button"] ?? xmlElement2["Assign_Button"], "Назначить клавишу");
+                    item.AssignJoy_Button = Xml.GetString(controlsForm["AssignJoy_Button"] ?? xmlElement2["AssignJoy_Button"], "Назначить кнопку");
+                    item.Defaults_Button = Xml.GetString(controlsForm["Defaults_Button"] ?? xmlElement2["Defaults_Button"], "По умолчанию");
+                    item.Reset_Button = Xml.GetString(controlsForm["Reset_Button"] ?? xmlElement2["Reset_Button"], "Отменить");
+                    item.Save_Button = Xml.GetString(controlsForm["Save_Button"] ?? xmlElement2["Save_Button"], "Сохранить");
+                    item.Close_Button = Xml.GetString(controlsForm["Close_Button"] ?? xmlElement2["Close_Button"], "Закрыть");
 
                     // --- Messages ---
                     item.joints_begin_end = Xml.GetString(xmlElement3["Joints_no_begin_no_end"]);
@@ -172,13 +215,16 @@ namespace Trancity
                     item.Menu_TimeSpeed = Xml.GetString(GameMenu["Menu_TimeSpeed"], "TIME & SPEED");
                     item.Menu_TimePlus = Xml.GetString(GameMenu["Menu_TimePlus"], "Time +1 Hour");
                     item.Menu_TimeMinus = Xml.GetString(GameMenu["Menu_TimeMinus"], "Time -1 Hour");
-                    item.Menu_SpeedToggle = Xml.GetString(GameMenu["Menu_SpeedToggle"], "Speed x2 / x1");
+                    item.Menu_SpeedToggle = Xml.GetString(GameMenu["Menu_SpeedToggle"], "Speed ×1–×5");
                     item.Menu_CurrentTime = Xml.GetString(GameMenu["Menu_CurrentTime"], "Current Time:");
                     item.Menu_Controls = Xml.GetString(GameMenu["Menu_Controls"], "CONTROLS");
                     item.Menu_ExpSteering = Xml.GetString(GameMenu["Menu_ExpSteering"], "Exp. Steering");
                     item.Menu_Back = Xml.GetString(GameMenu["Menu_Back"], "Back");
                     item.Menu_DistLabel = Xml.GetString(GameMenu["Menu_DistLabel"], "Dist:");
                     item.Menu_FovLabel = Xml.GetString(GameMenu["Menu_FovLabel"], "FOV:");
+                    item.Menu_VolumeUp = Xml.GetString(GameMenu["Menu_VolumeUp"], "Volume +");
+                    item.Menu_VolumeDown = Xml.GetString(GameMenu["Menu_VolumeDown"], "Volume -");
+                    item.Menu_VolumeReset = Xml.GetString(GameMenu["Menu_VolumeReset"], "Reset to 80%");
                     item.Menu_LodLabel = Xml.GetString(GameMenu["Menu_LodLabel"], "LOD:");
                     item.Menu_SpeedLabel = Xml.GetString(GameMenu["Menu_SpeedLabel"], "Speed:");
                     item.Menu_ExpSteerLabel = Xml.GetString(GameMenu["Menu_ExpSteerLabel"], "Exp. Steer:");
@@ -197,12 +243,13 @@ namespace Trancity
                     }
 
                     // --- Формы, меню редактора и подсказки ---
-                    if (xmlElement4 != null)
+                    foreach (string section in new[] { "Forms", "OptionsForms", "DeviceForms", "ControlForms", "EditorForms" })
                     {
-                        foreach (XmlElement childNode in xmlElement4.ChildNodes)
-                        {
-                            item.controllist.Add(new TextListStruct { name = childNode.Name, text = childNode.InnerText });
-                        }
+                        XmlElement group = xmlElement[section];
+                        if (group == null) continue;
+                        foreach (XmlNode child in group.ChildNodes)
+                            if (child is XmlElement)
+                                item.controllist.Add(new TextListStruct { name = child.Name, text = child.InnerText });
                     }
                     if (xmlElement5 != null)
                     {
@@ -267,6 +314,7 @@ namespace Trancity
                     item.brake = Xml.GetString(xmlElement10["Brake"], "Тормоз");
 
                     localizations.Add(item);
+                    Logger.Log("Localization", "Loaded " + item.name);
                 }
                 catch (Exception exception)
                 {

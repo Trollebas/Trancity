@@ -21,6 +21,7 @@ namespace Common
 		public static JoystickState[] Joystick_States;
 
 		public static Joystick[] JoystickDevices;
+        private static int[] retryJoystickAt;
 
 		public static FilteredKeyboardState Key_State;
 
@@ -72,24 +73,29 @@ namespace Common
 
 		public static void EnumerateDevices()
 		{
-			dinput = new DirectInput();
-			List<DeviceInstance> list = new List<DeviceInstance>(dinput.GetDevices(DeviceClass.Keyboard, DeviceEnumerationFlags.AttachedOnly));
-			List<DeviceInstance> list2 = new List<DeviceInstance>(dinput.GetDevices(DeviceClass.GameController, DeviceEnumerationFlags.AttachedOnly));
-			DeviceGuids = new Guid[list2.Count + 1];
-			DeviceNames = new string[list2.Count + 1];
+			ReadDevices(out DeviceGuids, out DeviceNames);
+        }
+
+        public static void ReadDevices(out Guid[] ids, out string[] names)
+        {
+            using var input = new DirectInput();
+			List<DeviceInstance> list = new List<DeviceInstance>(input.GetDevices(DeviceClass.Keyboard, DeviceEnumerationFlags.AttachedOnly));
+			List<DeviceInstance> list2 = new List<DeviceInstance>(input.GetDevices(DeviceClass.GameController, DeviceEnumerationFlags.AttachedOnly));
+			ids = new Guid[list2.Count + 1];
+			names = new string[list2.Count + 1];
 			int num = 0;
 			foreach (DeviceInstance item in list2)
 			{
-				DeviceGuids[num] = item.InstanceGuid;
-				DeviceNames[num] = item.InstanceName;
+				ids[num] = item.InstanceGuid;
+				names[num] = item.InstanceName;
 				num++;
 			}
 			foreach (DeviceInstance item2 in list)
 			{
 				if (item2.Type == DeviceType.Keyboard)
 				{
-					DeviceGuids[num] = item2.InstanceGuid;
-					DeviceNames[num] = item2.InstanceName;
+					ids[num] = item2.InstanceGuid;
+					names[num] = item2.InstanceName;
 					num++;
 					break;
 				}
@@ -130,7 +136,8 @@ namespace Common
 		{
 			try
 			{
-				Keyboard_Device = new Keyboard(dinput);
+				if (dinput == null) dinput = new DirectInput();
+                Keyboard_Device = new Keyboard(dinput);
 				if (Key_State == null)
 				{
 					Key_State = new FilteredKeyboardState(Keyboard_Device, 200, -1);
@@ -148,15 +155,14 @@ namespace Common
 					Joystick_FilteredStates[i] = new FilteredJoystickState(JoystickDevices[i], 200, -1);
 				}
 				Joystick_States = new JoystickState[JoystickDevices.Length];
+                retryJoystickAt = new int[JoystickDevices.Length];
 				CooperativeLevel cooperativeLevel = CooperativeLevel.Foreground | CooperativeLevel.Exclusive;
 				CooperativeLevel cooperativeLevel2 = CooperativeLevel.Foreground | CooperativeLevel.Nonexclusive;
 				Keyboard_Device.SetCooperativeLevel(control, keyboard_exclusive ? cooperativeLevel : cooperativeLevel2);
 				Mouse_Device.SetCooperativeLevel(control, mouse_exclusive ? cooperativeLevel : cooperativeLevel2);
 				for (int j = 0; j < JoystickDevices.Length; j++)
 				{
-					JoystickDevices[j].SetCooperativeLevel(control, cooperativeLevel);
-					JoystickDevices[j].Properties.SetRange(-1024, 1024);
-					JoystickDevices[j].Properties.DeadZone = 500;
+					ConfigureJoystick(JoystickDevices[j], control);
 				}
 			}
 			catch (DirectInputException exception)
@@ -169,7 +175,19 @@ namespace Common
 			return true;
 		}
 
-		public static bool Process()
+		public static void ConfigureJoystick(Joystick joystick, Control owner)
+        {
+            joystick.SetCooperativeLevel(owner, CooperativeLevel.Foreground | CooperativeLevel.Nonexclusive);
+            joystick.Properties.SetRange(-AxisRange, AxisRange);
+            joystick.Properties.DeadZone = 500;
+            if (joystick.Information.InstanceName.IndexOf("G29", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                try { joystick.Properties.AutoCenter = true; }
+                catch (DirectInputException ex) { Logger.Log("G29.AutoCenter", ex.Message); }
+            }
+        }
+
+        public static bool Process()
 		{
 			try
 			{
@@ -177,8 +195,22 @@ namespace Common
 				Mouse_State = Mouse_Device.GetCurrentState();
 				for (int i = 0; i < JoystickDevices.Length; i++)
 				{
-					Joystick_FilteredStates[i].Refresh();
-					Joystick_States[i] = Joystick_FilteredStates[i].InputState;
+					try
+                    {
+                        if (retryJoystickAt[i] != 0)
+                        {
+                            if (unchecked(Environment.TickCount - retryJoystickAt[i]) < 0) continue;
+                            JoystickDevices[i].Acquire();
+                            retryJoystickAt[i] = 0;
+                        }
+                        Joystick_FilteredStates[i].Refresh();
+                        Joystick_States[i] = Joystick_FilteredStates[i].InputState;
+                    }
+                    catch (DirectInputException)
+                    {
+                        Joystick_States[i] = null;
+                        retryJoystickAt[i] = unchecked(Environment.TickCount + 500);
+                    }
 				}
 			}
 			catch

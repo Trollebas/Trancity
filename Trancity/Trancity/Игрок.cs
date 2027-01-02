@@ -13,7 +13,9 @@ namespace Trancity
 
 		public DoublePoint cameraRotationChange;
 
-		public Guid inputGuid = Guid.Empty;
+		public int bindingIndex;
+        internal bool pedalsActive;
+        public Guid inputGuid = Guid.Empty;
 
 		public string имя;
 

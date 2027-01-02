@@ -5,7 +5,8 @@ namespace Trancity
 {
     public static class AIHelpers
     {
-        public const double MaxSpeed = 11.0;
+        // Было 11.0 м/с (39.6 км/ч). В 0.6.4.4 базовая цель — 16 м/с.
+        public const double MaxSpeed = 16.0;
         public const double MaxSpeedDepot = 3.0;
         public const double MaxSpeedJunction = 5.0;
 

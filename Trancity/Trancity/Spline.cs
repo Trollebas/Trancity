@@ -69,8 +69,8 @@ namespace Trancity
             if (_meshTextures == null || _meshTextures.Length == 0 || _meshTextures[0] == null) return;
 
             MyDirect3D.device.SetTransform(TransformState.World, ((IMatrixObject)this).GetMatrix(0));
-            MyDirect3D.device.Material = _meshMaterials[0];
-            MyDirect3D.device.SetTexture(0, _meshTextures[0]);
+            MyDirect3D.device.Material = EditorSelected ? SelectionMaterial() : _meshMaterials[0];
+            MyDirect3D.device.SetTexture(0, EditorSelected ? null : _meshTextures[0]);
             MyDirect3D.device.DrawIndexedUserPrimitives(PrimitiveType.TriangleList, 0, 0, 0, vertexes.Length, poly_count, indexes, Format.Index32, vertexes, 32);
         }
     }

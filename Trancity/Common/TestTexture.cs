@@ -21,7 +21,7 @@ namespace Common
             catch
             {
                 texture = new Texture(MyDirect3D.device, 1, 1, 0,
-                                      Usage.Dynamic, Format.A8R8G8B8, Pool.Default);
+                                      Usage.None, Format.A8R8G8B8, Pool.Managed);
                 size = new Size(1, 1);
             }
         }

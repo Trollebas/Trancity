@@ -1,5 +1,6 @@
 using System;
 using System.Windows.Forms;
+using Engine;
 
 namespace Trancity
 {
@@ -12,16 +13,23 @@ namespace Trancity
 
 		private void Check_All_Objects_Boxes()
 		{
-			Objects_Instance_Box.Enabled = Objects_Instance_Box.Items.Count != 0;
+			changeObject.Enabled = Objects_Instance_Box.SelectedIndex >= 0 && Objects_Box.SelectedIndex >= 0;
+            Objects_Instance_Box.Enabled = Objects_Instance_Box.Items.Count != 0;
 			Objects_Remove_Button.Enabled = Objects_Instance_Box.SelectedIndex >= 0;
 			Objects_Location_label.Enabled = Objects_Instance_Box.SelectedIndex >= 0;
 			Objects_ShowLocation_Button.Enabled = Objects_Instance_Box.SelectedIndex >= 0;
 			Objects_EditLocation_Button.Enabled = Objects_Instance_Box.SelectedIndex >= 0;
 		}
 
-		private void Objects_Add_Button_Click(object sender, EventArgs e)
+        private static DoublePoint ObjectPlacementPoint(DoublePoint cursor, bool snap)
+        {
+            return snap ? cursor.RoundPoint : cursor;
+        }
+
+        private void Objects_Add_Button_Click(object sender, EventArgs e)
 		{
-			строящийся_объект = new Объект(Objects_Box.Text, cursor_pos.x, cursor_pos.y, 0.0, 0.0);
+            var start = ObjectPlacementPoint(cursor_pos, shift);
+            строящийся_объект = new Объект(Objects_Box.Text, start.x, start.y, 0.0, 0.0);
 			строящийся_объект.CreateMesh();
 			RegisterPendingAction(new AddObjectAction(строящийся_объект));
 			EnableControls(value: false);
@@ -59,7 +67,7 @@ namespace Trancity
 			int selectedIndex = Objects_Instance_Box.SelectedIndex;
 			if (selectedIndex >= 0)
 			{
-				игрок.cameraPosition.XZPoint = мир.объекты[selectedIndex].position;
+				CenterOn(мир.объекты[selectedIndex].position);
 			}
 		}
 	}

@@ -5,6 +5,8 @@ namespace Trancity
 	public struct ПсевдоЛокализация
 	{
 		public string name;
+        public Dictionary<string, string> UiStrings;
+        public Dictionary<string, string> HudStrings;
         public string Hint_select;
         public string Hint_select_action;
         public string Hint_press_key;
@@ -64,6 +66,7 @@ namespace Trancity
         public string Menu_DistLabel;
         public string Menu_FovLabel;
         public string Menu_LodLabel;
+        public string Menu_VolumeUp, Menu_VolumeDown, Menu_VolumeReset;
         public string Menu_SpeedLabel;
         public string Menu_ExpSteerLabel;
         public string Menu_LodOn;

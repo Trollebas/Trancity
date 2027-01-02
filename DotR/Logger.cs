@@ -25,6 +25,7 @@ namespace Engine
 	{
 		//и вообще уж больно кривой класс, особенно конструктор и переписывание файла
 		private const string logfileExtension = ".log";
+		private static readonly Encoding LogEncoding = new UTF8Encoding(true);
 		private static string _filename;
 		private static bool _unavail = true;
 		private static bool _initialized = false;
@@ -106,7 +107,7 @@ namespace Engine
 					return;
 				try
 				{
-					using (StreamWriter strw = new StreamWriter(_filename, true, Encoding.Default))
+					using (StreamWriter strw = new StreamWriter(_filename, true, LogEncoding))
 					{
 						strw.WriteLine(value);
 					}
@@ -121,7 +122,7 @@ namespace Engine
 			try
 			{
 				// HACK: слишком костыльно, переделать?
-				using (StreamWriter strw = new StreamWriter(_filename, false, Encoding.UTF8))
+				using (StreamWriter strw = new StreamWriter(_filename, false, LogEncoding))
 				{
 				}
 			}

@@ -13,50 +13,45 @@ namespace Trancity
 
         public string Filename => "ground.x";
 
-        // ★ 1 дальняя плитка + 36 ближних (6x6) = 37 плиток
-        public int MatricesCount => MyDirect3D.карта ? 0 : 37;
+        private const float Tile = 500f;
+        private const float Height = -0.1f;
+        private readonly System.Collections.Generic.List<Matrix> visibleTiles = new System.Collections.Generic.List<Matrix>();
 
-        public Matrix GetMatrix(int index)
+        public int MatricesCount
         {
-            DoublePoint xZPoint = MyDirect3D.Camera_Position.XZPoint;
-
-            if (index == 0)
+            get
             {
-                // ★ ДАЛЬНЯЯ ПЛИТКА
-                float farSize = Math.Max(5000f, GameSettings.RenderDistance * 3.0f);
-                float farScale = (farSize / 500.0f) * 0.5f;
-
-                // Привязываем к сетке 500м, чтобы она не "плавала"
-                float snapX = (float)Math.Floor(xZPoint.x / 500.0) * 500.0f;
-                float snapZ = (float)Math.Floor(xZPoint.y / 500.0) * 500.0f;
-
-                // ★ ОГРОМНОЕ смещение вниз (-15.0f). Это на 100% уберет Z-fighting с ближними плитками.
-                // На такой дистанции разница в 15 метров не заметна глазу, но видеокарта ее отлично видит.
-                return Matrix.Scaling(farScale, 1f, farScale)
-                     * Matrix.Translation(snapX, -15.0f, snapZ);
-            }
-            else
-            {
-                // ★ БЛИЖНИЕ ПЛИТКИ (сетка 6x6)
-                int innerIndex = index - 1;
-                int gridX = innerIndex % 6;
-                int gridZ = innerIndex / 6;
-
-                float snapX = (float)Math.Floor(xZPoint.x / 500.0) * 500.0f;
-                float snapZ = (float)Math.Floor(xZPoint.y / 500.0) * 500.0f;
-
-                // Центрируем сетку 6x6 (3000м x 3000м) вокруг игрока
-                float posX = snapX - 1500.0f + (gridX * 500.0f);
-                float posZ = snapZ - 1500.0f + (gridZ * 500.0f);
-
-                // ★ КАЖДАЯ ПЛИТКА ЧУТЬ НИЖЕ ПРЕДЫДУЩЕЙ.
-                // Это микро-смещение (0.01f) спасает от мерцания краев плиток между собой.
-                float yOffset = -0.1f - (innerIndex * 0.01f);
-
-                return Matrix.Scaling(0.5f, 1f, 0.5f)
-                     * Matrix.Translation(posX, yOffset, posZ);
+                visibleTiles.Clear();
+                var camera = MyDirect3D.Camera_Position;
+                if (MyDirect3D.карта || camera.y < Height) return 0;
+                // Все соседние плитки имеют общие грани. Второго слоя под землёй нет.
+                int extent = (int)Math.Ceiling((GameSettings.RenderDistance + 500) / Tile) + 1;
+                float cx = (float)Math.Round(camera.x / Tile) * Tile;
+                float cz = (float)Math.Round(camera.z / Tile) * Tile;
+                for (int i = -extent; i <= extent; i++)
+                    for (int j = -extent; j <= extent; j++)
+                    {
+                        float x = cx + i * Tile, z = cz + j * Tile;
+                        if (!MyDirect3D.вид_сверху && OutsideView(x, z)) continue;
+                        visibleTiles.Add(Matrix.Scaling(0.5f, 1f, 0.5f) * Matrix.Translation(x, Height, z));
+                    }
+                return visibleTiles.Count;
             }
         }
+
+        private static bool OutsideView(float x, float z)
+        {
+            var planes = MyDirect3D.frustum;
+            for (int i = 0; i < 6; i++)
+            {
+                float distance = planes[i,0]*x + planes[i,1]*Height + planes[i,2]*z + planes[i,3];
+                float radius = Tile * 0.5f * (Math.Abs(planes[i,0]) + Math.Abs(planes[i,2]));
+                if (distance + radius < -0.1f) return true;
+            }
+            return false;
+        }
+
+        public Matrix GetMatrix(int index) => visibleTiles[index];
 
         public double GetHeight(DoublePoint pos) => -0.1;
 

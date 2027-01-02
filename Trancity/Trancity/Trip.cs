@@ -91,7 +91,7 @@ namespace Trancity
             //   Прибытие = отправление + длительность.
             trip.время_прибытия = времяОтпр + время_прибытия;
 
-            trip.tripStopList = tripStopList;
+            trip.tripStopList = tripStopList == null ? null : new List<TripStop>(tripStopList);
             trip.route = route;
             return trip;
         }
@@ -108,7 +108,8 @@ namespace Trancity
 			Road[] array = pathes;
 			for (int i = 0; i < array.Length; i++)
 			{
-				foreach (object @object in array[i].objects)
+				if (array[i] == null || array[i].objects == null) continue;
+                foreach (object @object in array[i].objects)
 				{
 					if (!(@object is Stop stop) || !stop.typeOfTransport[route.typeOfTransport])
 					{

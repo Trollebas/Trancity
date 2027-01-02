@@ -86,7 +86,7 @@ namespace Common
 				FileStream fileStream = File.OpenRead(filename);
 				if (!fileStream.CanRead)
 				{
-					MessageBox.Show("Cannot read stream.");
+					MessageBox.Show(Trancity.Localization.Ui("ReadStreamError", "Не удалось прочитать поток данных.", "Cannot read stream."));
 					fileStream.Close();
 					return new byte[0];
 				}

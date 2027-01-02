@@ -47,7 +47,7 @@ namespace Trancity
 			{
 				Matrix last_matrix = _объект.last_matrix;
 				float num = (_правые ? (-1f) : 1f);
-				double num2 = _состояние * (Math.PI / 2.0);
+				double num2 = ВидимоеОткрытие * (Math.PI / 2.0);
 				Matrix matrix = Matrix.Translation((float)_длина / 2f, 0f, num * (0f - (float)_ширина) / 2f);
 				Matrix matrix2 = matrix * Matrix.RotationY(num * (0f - (float)num2)) * Matrix.Translation(0f, 0f, num * (float)(Math.Cos(num2) * _ширина));
 				Matrix matrix3 = matrix * Matrix.RotationY(num * (0f - (float)(Math.PI - num2))) * Matrix.Translation(0f - (float)(Math.Sin(num2) * _ширина), 0f, 0f) * Matrix.Translation((float)(Math.Sin(num2) * _ширина + Math.Cos(num2) * _длина) * 2f, 0f, 0f);
@@ -87,7 +87,7 @@ namespace Trancity
 			{
 				Matrix last_matrix = _объект.last_matrix;
 				float num = (_правые ? 1f : (-1f));
-				double num2 = _состояние * Math.PI / 2.0;
+				double num2 = ВидимоеОткрытие * Math.PI / 2.0;
 				Matrix matrix = Matrix.Translation((float)_длина / 2f, 0f, num * (float)_ширина / 2f) * Matrix.RotationY(num * (float)(Math.PI - num2)) * Matrix.Translation((float)(Math.Cos(num2) * _длина), 0f, 0f);
 				DoublePoint doublePoint = new DoublePoint(_pos2.x - _pos1.x, _pos2.z - _pos1.z);
 				float num3 = (float)(doublePoint.Modulus / _длина);
@@ -122,7 +122,7 @@ namespace Trancity
 				DoublePoint doublePoint = new DoublePoint(_pos2.x - _pos1.x, _pos2.z - _pos1.z);
 				Matrix matrix = Matrix.RotationY(0f - (float)doublePoint.Angle);
 				Matrix matrix2 = Matrix.Translation((float)_длина / 2f, 0f, 0f);
-				Matrix matrix3 = Matrix.Translation((float)(_состояние * _длина) * num, 0f, 0f) * matrix * matrix2;
+				Matrix matrix3 = Matrix.Translation((float)(ВидимоеОткрытие * _длина) * num, 0f, 0f) * matrix * matrix2;
 				float num2 = (float)(doublePoint.Modulus / _длина);
 				Matrix matrix4 = Matrix.Scaling(num2, (float)((_pos2.y - _pos1.y) / _высота), num2) * Matrix.Translation((float)_pos1.x, (float)_pos1.y, (float)_pos1.z);
 				_створка.matrix = matrix3 * matrix4 * last_matrix;
@@ -149,7 +149,7 @@ namespace Trancity
 			public override void Render()
 			{
 				Matrix last_matrix = _объект.last_matrix;
-				double num = _состояние * Math.PI / 2.0;
+				double num = ВидимоеОткрытие * Math.PI / 2.0;
 				Matrix matrix = Matrix.Translation((float)_pos1.x, (float)_pos1.y, (float)_pos1.z);
 				Matrix.RotationAxis(rotv2, _правые ? ((float)num) : (0f - (float)num));
 				Matrix.RotationAxis(rotv1, (float)(0.0 - (Math.PI - num)));
@@ -179,6 +179,7 @@ namespace Trancity
 		private bool _правые;
 
 		private double _состояние;
+        private double ВидимоеОткрытие => GameSettings.StaticDetails ? 0.0 : _состояние;
 
 		private Дверь _створка;
 

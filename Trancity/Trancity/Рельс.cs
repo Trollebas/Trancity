@@ -1,4 +1,4 @@
-using Common;
+﻿using Common;
 using Engine;
 using SlimDX;
 using System;
@@ -10,8 +10,38 @@ namespace Trancity
 	{
         // ─── Маршрутный замок стрелки ───────────────────────────────
         private Трамвай _switchOwner = null;
-        private int _ownerCheckTick = 0;
-        public int ОтладочныйИндекс = -1;   // проставляется при загрузке, только для лога
+
+        internal const double ManualSwitchRange = 25.0;
+        internal bool РучнойПеревод { get; private set; }
+
+        internal bool ЗанятаДругим(Трамвай tram)
+        {
+            if (_switchOwner != null && _switchOwner != tram && ЕстьОси(_switchOwner)) return true;
+            // У ручного вагона впереди может не быть маршрутного замка.
+            double pos = tram.передняя_ось.пройденное_расстояние_по_рельсу;
+            foreach (object item in objects)
+                if (item is Трамвай.Ось axle && axle.трамвай != tram && axle.текущий_рельс == this &&
+                    axle.пройденное_расстояние_по_рельсу >= pos) return true;
+            return false;
+        }
+
+        // branch — индекс выхода в следующиеДороги. Направление каждой ветви показывает
+        // Game.SwitchInfo. Проверяем занятость до снятия чужого маршрутного замка,
+        // чтобы можно было исправить выбор бота, не переводя стрелку под его вагоном.
+        internal bool ПеревестиВручную(Трамвай tram, int branch)
+        {
+            if (tram == null || !tram.управление.ручное || tram.скорость != 0 ||
+                tram.передняя_ось?.текущий_рельс != this || !tram.двери_водителя_открыты ||
+                следующиеДороги == null || следующиеДороги.Length < 2 ||
+                branch < 0 || branch >= следующиеДороги.Length || !(следующиеДороги[branch] is Рельс)) return false;
+            double remaining = Длина - tram.передняя_ось.пройденное_расстояние_по_рельсу;
+            if (!(remaining >= 0 && remaining <= ManualSwitchRange) || ЗанятаДругим(tram)) return false;
+            if (_switchOwner != null && _switchOwner != tram) ОсвободитьСтрелку();
+            _switchOwner = tram;
+            РучнойПеревод = true;
+            ПеревестиСтрелку(branch);
+            return true;
+        }
 
         public bool СтрелкаЗахвачена => _switchOwner != null;
         public Трамвай ВладелецСтрелки => _switchOwner;
@@ -19,32 +49,7 @@ namespace Trancity
         /// <summary>Нормальное положение ("выбег"): 0, при инверсии — 1.</summary>
         public int ВеткаПоУмолчанию => стрелки_наоборот ? 1 : 0;
 
-        private string Метка => "#" + ОтладочныйИндекс + " '" + (name ?? "?") + "'";
-
-        private int _следующий_рельс;
-        private bool _записьРазрешена;
-        private int _guardTick;
-
-        public int следующий_рельс
-        {
-            get { return _следующий_рельс; }
-            set
-            {
-                if (_следующий_рельс == value) return;
-                if (!_записьРазрешена)
-                {
-                    int now = Environment.TickCount;
-                    if (now - _guardTick > 1000)   // не чаще раза в секунду на рельс
-                    {
-                        _guardTick = now;
-                        Logger.Log("SwitchGuard",
-                            "DIRECT #" + ОтладочныйИндекс + "  " + _следующий_рельс + " -> " + value
-                            + "\n" + Environment.StackTrace);
-                    }
-                }
-                _следующий_рельс = value;
-            }
-        }
+        public int следующий_рельс { get; set; }
 
         public class Добавочные_провода : MeshObject, IFromFile, IMatrixObject
 		{
@@ -104,6 +109,7 @@ namespace Trancity
         private bool _cachedProto = false;
         private bool _cachedMapMode = false;
 
+
         public static double высота_контактной_сети = 5.7;
 
 		public static double длина_стрелки = 3.0;
@@ -135,35 +141,29 @@ namespace Trancity
 
         /// <summary>
         /// Физическая установка ветки + синхронизация крестовины.
-        /// Пишет и логирует ТОЛЬКО при реальном изменении.
         /// </summary>
         public void ПеревестиСтрелку(int index)
         {
             if (следующие_рельсы == null || index < 0 || index >= следующие_рельсы.Length) return;
             if (следующий_рельс == index) return;
 
-            _записьРазрешена = true;
             следующий_рельс = index;
-            _записьРазрешена = false;
 
             InvalidateMatrixCache();
-            Logger.Log("Switch", "SET " + Метка + " -> b" + index);
-
             if (соседние_рельсы == null) return;
             Рельс цель = следующие_рельсы[index];
             foreach (var r in соседние_рельсы)
             {
                 if (r == null || r == this || r.следующие_рельсы == null) continue;
+                // Сброс соседней стрелки не должен менять путь под проходящим составом.
+                if (r.СтрелкаЗахвачена) continue;
                 for (int k = 0; k < r.следующие_рельсы.Length; k++)
                     if (r.следующие_рельсы[k] == цель)
                     {
                         if (r.следующий_рельс != k)
                         {
-                            r._записьРазрешена = true;
                             r.следующий_рельс = k;
-                            r._записьРазрешена = false;
                             r.InvalidateMatrixCache();
-                            Logger.Log("Switch", "SET " + r.Метка + " -> b" + k + " (крестовина)");
                         }
                         break;
                     }
@@ -181,29 +181,25 @@ namespace Trancity
 
             if (_switchOwner != null && _switchOwner != кто)
             {
-                // Владелец мог исчезнуть (перестановка, телепорт, удаление) — раз в 0.5 с проверяем.
-                int now = Environment.TickCount;
-                if (now - _ownerCheckTick > 500)
-                {
-                    _ownerCheckTick = now;
-                    if (!ЕстьОси(_switchOwner)) ОсвободитьСтрелку("владелец покинул рельс");
-                }
+                // Проверяем при запросе, без задержки по реальным часам в ускоренной игре.
+                if (!ЕстьОси(_switchOwner)) ОсвободитьСтрелку();
                 if (_switchOwner != null && _switchOwner != кто) return false;   // занято — ждём
             }
 
+            if (РучнойПеревод) return следующий_рельс == ветка;
             _switchOwner = кто;
             ПеревестиСтрелку(ветка);
             return true;
         }
 
         /// <summary>Снятие замыкания и возврат в нормальное положение.</summary>
-        public void ОсвободитьСтрелку(string причина = "проследована")
+        public void ОсвободитьСтрелку()
         {
             if (_switchOwner == null) return;
             _switchOwner = null;
+            РучнойПеревод = false;
             int def = ВеткаПоУмолчанию;
             if (следующие_рельсы == null || def >= следующие_рельсы.Length) def = 0;
-            Logger.Log("Switch", "RESET " + Метка + " -> b" + def + " (" + причина + ")");
             ПеревестиСтрелку(def);
         }
 
@@ -331,6 +327,7 @@ namespace Trancity
                 _cachedPo = стрелка_пошёрстная;
                 _cachedProto = стрелка_противошёрстная;
                 _cachedMapMode = MyDirect3D.карта;
+
             }
 
             if (index < 0 || index >= count) return MyMatrix.Zero;

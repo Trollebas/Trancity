@@ -154,7 +154,10 @@ namespace Engine.Sound
 					return null;
 				}
 				Logger.DebugLog("SoundManager", string.Format("Loads {0}...", filename));
-				stream = new WaveStream(filename);
+				// Временные WAV из ZIP можно удалить при выходе, пока аудиоустройство держит поток.
+                var input = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                try { stream = new WaveStream(input); }
+                catch { input.Dispose(); throw; }
 				buffers.Add(filename, stream);
 			}
 			else if (stream == null)

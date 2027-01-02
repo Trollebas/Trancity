@@ -25,7 +25,7 @@ namespace Common
 
 		public int lasttick;
 
-		public const int Max_Available_Buttons = 16;
+		public const int Max_Available_Buttons = 128;
 
 		public int[] repeat_tick;
 
@@ -45,7 +45,8 @@ namespace Common
 		{
 			get
 			{
-				if (filter)
+				if ((uint)button >= Max_Available_Buttons) return false;
+                if (filter)
 				{
 					return key_pressed[button];
 				}
@@ -60,22 +61,22 @@ namespace Common
 		public FilteredJoystickState(Joystick inputDevice, int ArrowTicks, int OtherTicks)
 		{
 			device = inputDevice;
-			keyticks = new int[16];
-			key_pressed = new bool[16];
-			key_pressed_unfiltered = new bool[16];
+			keyticks = new int[Max_Available_Buttons];
+			key_pressed = new bool[Max_Available_Buttons];
+			key_pressed_unfiltered = new bool[Max_Available_Buttons];
 			lasttick = Environment.TickCount;
 			repeat_tick = GenerateDefaultRepeatTicks(OtherTicks);
 			Arrow_Tick = ArrowTicks;
-			if (repeat_tick.Length < 16)
+			if (repeat_tick.Length < Max_Available_Buttons)
 			{
-				throw new Exception("The repeat tick array lenth must be at least " + 16 + "!");
+				throw new Exception("The repeat tick array lenth must be at least " + Max_Available_Buttons + "!");
 			}
 		}
 
 		public static int[] GenerateDefaultRepeatTicks(int OtherTicks)
 		{
-			int[] array = new int[16];
-			for (int i = 0; i < 16; i++)
+			int[] array = new int[Max_Available_Buttons];
+			for (int i = 0; i < Max_Available_Buttons; i++)
 			{
 				array[i] = OtherTicks;
 			}
@@ -86,11 +87,17 @@ namespace Common
 		{
 			device.Poll();
 			InputState = device.GetCurrentState();
+            int num = ApplyButtons(InputState.GetButtons());
+            RefreshPov(num);
+        }
+
+        internal int ApplyButtons(bool[] buttons)
+        {
 			int num = Environment.TickCount - lasttick;
 			lasttick = Environment.TickCount;
-			for (int i = 0; i < 16; i++)
+			for (int i = 0; i < Max_Available_Buttons; i++)
 			{
-				if (InputState.GetButtons().Length > i && InputState.GetButtons()[i])
+				if (buttons.Length > i && buttons[i])
 				{
 					key_pressed_unfiltered[i] = true;
 					if (!key_pressed[i] && keyticks[i] == 0)
@@ -117,7 +124,12 @@ namespace Common
 					keyticks[i] = 0;
 				}
 			}
-			int num2 = InputState.GetPointOfViewControllers()[0];
+            return num;
+        }
+
+        private void RefreshPov(int num)
+        {
+            int num2 = InputState.GetPointOfViewControllers()[0];
 			if (num2 != -1)
 			{
 				if ((!Arrow_Pressed && Arrow_Tick == 0) || num2 != Arrow_State)

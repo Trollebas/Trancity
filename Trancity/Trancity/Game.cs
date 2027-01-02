@@ -1,4 +1,4 @@
-using Common;
+﻿using Common;
 using Engine;
 using SlimDX;
 using SlimDX.Direct3D9;
@@ -15,16 +15,22 @@ namespace Trancity
     public static class GameSettings
     {
         public const float DefaultRenderDistance = 4000.0f; // ★ Стандартная дальность
-        public const float DefaultFOV = 53.13f;             // ★ Стандартный FOV
+        public const float DefaultFOV = 140f - 53.13f;             // Обратная шкала сохраняет исходный угол 53.13°
 
         
         public static float RenderDistance = 4000.0f; // Дальность прорисовки объектов (метры)
-        public static float FOV = 53.13f;             // Угол обзора в ГРАДУСАХ (базовый для Trancity)
+        public static float FOV = DefaultFOV;             // Значение в меню. Проекция использует обратную шкалу.
         public static bool UseLOD = true;
+        public static float ProjectionFOV => 140f - FOV;
+        public static bool ShowDetails(double distance) => !UseLOD || distance <= 850.0;
+        [ThreadStatic] internal static bool StaticDetails;
         public static float GameSpeed = 1.0f;
     }
     public class Game
 	{
+        internal System.Windows.Forms.MethodInvoker RenderEditorContacts;
+        internal Светофор EditorLight;
+        internal System.Windows.Forms.MethodInvoker RenderWirePreview;
         public NetGame net;
         private readonly Dictionary<int, RemotePlayerVisual> _remotePlayers =
     new Dictionary<int, RemotePlayerVisual>();
@@ -39,7 +45,7 @@ namespace Trancity
 
 		public World мир;
 
-		private int _транспортPosIndex;
+
 
 		private const int num = 1024;
 
@@ -608,9 +614,9 @@ namespace Trancity
                         ApplyRouteAndOrder(world);
 
                         _visual.скорость = Speed;
+                        _visual.включен = (Flags & NetBinary.FlagPowered) != 0;
                         _visual.включены_фары = (Flags & NetBinary.FlagHeadlights) != 0;
                         _visual.аварийная_сигнализация = (Flags & NetBinary.FlagHazard) != 0;
-                        _visual.включен = (Flags & NetBinary.FlagPowered) != 0;
                         _visual.stand_brake = (Flags & NetBinary.FlagStandBrake) != 0;
 
                         if ((Flags & NetBinary.FlagIndicatorLeft) != 0) _visual.указатель_поворота = -1;
@@ -637,8 +643,12 @@ namespace Trancity
                         }
                         else if (_visual.система_управления is Система_управления.КП_Авто кпа)
                         {
-                            кпа.режим = ctrl;
-                            кпа.передача = rev;
+                            // Не применять передачу отдельно от повреждённого режима.
+                            if (кпа.ДопустимыйРежим(ctrl))
+                            {
+                                кпа.режим = ctrl;
+                                кпа.передача = rev;
+                            }
                         }
 
                         if (_visual is Трамвай тр2 && тр2.токоприёмник != null)
@@ -980,21 +990,7 @@ namespace Trancity
             if (MyDirectInput.Mouse_State == null || MyDirectInput.Key_State == null)
                 return;
 
-            if (активна && мир.транспорты.Count > 0)
-			{
-				_транспортPosIndex++;
-				if (_транспортPosIndex >= мир.транспорты.Count) _транспортPosIndex = 0;
 
-				foreach (Положение item in ((Transport)мир.транспорты[_транспортPosIndex]).найденные_положения)
-				{
-					if (item.Дорога != null) item.Дорога.занятыеПоложения.Remove(item);
-				}
-				((Transport)мир.транспорты[_транспортPosIndex]).НайтиВсеПоложения(мир);
-				foreach (Положение item2 in ((Transport)мир.транспорты[_транспортPosIndex]).найденные_положения)
-				{
-					if (item2.Дорога != null) item2.Дорога.занятыеПоложения.Add(item2);
-				}
-            }
 
 			MouseState mouse_State = MyDirectInput.Mouse_State;
 			FilteredKeyboardState key_State = MyDirectInput.Key_State;
@@ -1011,12 +1007,30 @@ namespace Trancity
             if (MyDirectInput.alt_f4) return;
 			if (!активна) menu.Refresh();
 
+            int DeviceFor(Игрок player)
+            {
+                for (int i = 0; i < joystickDevices.Length; i++)
+                    if (joystick_States[i] != null && player.inputGuid == deviceGuids[i]) return i;
+                return -1;
+            }
+
+            bool GlobalAction(string name)
+            {
+                if (игроки == null || игроки.Length == 0) return key_State[KeyBindings.ByName(name).Current];
+                foreach (var player in игроки)
+                {
+                    int device = DeviceFor(player);
+                    if (PlayerBindingsStore.Get(player.bindingIndex).Pressed(name, key_State,
+                        device < 0 ? null : joystick_FilteredStates[device])) return true;
+                }
+                return false;
+            }
 			// --- Глобальные переключатели HUD (работают всегда) ---
-			if (key_State[KeyBindings.ToggleTransportHUD]) show_transport_info = !show_transport_info;
-			if (key_State[KeyBindings.ToggleTimeHUD])      show_time = !show_time;
-			if (key_State[KeyBindings.ToggleDebug])        MainForm.debug = !MainForm.debug;
-            if (key_State[KeyBindings.ToggleTextOutline]) MyGUI.text_outline = !MyGUI.text_outline;
-            if (key_State[KeyBindings.Screenshot])         MyFeatures.MakeScreenshot(request: true);
+			if (GlobalAction("ToggleTransportHUD")) show_transport_info = !show_transport_info;
+			if (GlobalAction("ToggleTimeHUD"))      show_time = !show_time;
+			if (GlobalAction("ToggleDebug"))        MainForm.debug = !MainForm.debug;
+            if (GlobalAction("ToggleTextOutline")) MyGUI.text_outline = !MyGUI.text_outline;
+            if (GlobalAction("Screenshot"))         MyFeatures.MakeScreenshot(request: true);
             if (key_State[Key.F5]) show_server_info = !show_server_info;
           //  if (key_State[Key.F4]) keyboard_steering_hold_mode = !keyboard_steering_hold_mode;
             // ----------------------------------------------------
@@ -1056,12 +1070,12 @@ namespace Trancity
             }
 
             bool flag = false;
-			if (key_State[KeyBindings.LightUp])
+			if (GlobalAction("LightUp"))
 			{
 				MyDirect3D.light_intency = Math.Min(MyDirect3D.light_intency + 0.1f, 1f);
 				flag = true;
 			}
-			if (key_State[KeyBindings.LightDown])
+			if (GlobalAction("LightDown"))
 			{
 				MyDirect3D.light_intency = Math.Max(MyDirect3D.light_intency - 0.1f, 0f);
 				flag = true;
@@ -1085,34 +1099,24 @@ namespace Trancity
             }
 
             if (key_State[Key.Escape]) активна = !активна;
-			for (int j = 0; j < joystickDevices.Length; j++)
-				if (joystick_FilteredStates[j][9]) активна = !активна;
 
 			if (!активна) return;
 
-			if (key_State[KeyBindings.ToggleCamera]) MyDirect3D.вид_сверху = !MyDirect3D.вид_сверху;
+			if (GlobalAction("ToggleCamera")) MyDirect3D.вид_сверху = !MyDirect3D.вид_сверху;
 
             Игрок[] array = игроки;
 
-            for (int pi = 0; pi < array.Length; pi++)
+            foreach (Игрок игрок in array)
             {
-
-                // один раз перед использованием
-                int bAuto = KeyBindings.JoyButtonFor(pi, "ToggleAuto");
-                int bManual = KeyBindings.JoyButtonFor(pi, "ToggleManual");
-                int bPower = KeyBindings.JoyButtonFor(pi, "Power");
-                int bDoorDrv = KeyBindings.JoyButtonFor(pi, "DoorsDriver");
-                int bDoorAll = KeyBindings.JoyButtonFor(pi, "DoorsAll");
-                int bHead = KeyBindings.JoyButtonFor(pi, "Headlights");
-                int bPanto = KeyBindings.JoyButtonFor(pi, "Pantograph");
-                int bRev = KeyBindings.JoyButtonFor(pi, "Reverser");
-                int bStand = KeyBindings.JoyButtonFor(pi, "StandBrake");
-                int bHazard = KeyBindings.JoyButtonFor(pi, "Hazard");
-                int bTransUp = KeyBindings.JoyButtonFor(pi, "TransmissionUp");
-                int bTransDn = KeyBindings.JoyButtonFor(pi, "TransmissionDown");
-                Игрок игрок = array[pi];
+                int pi = игрок.bindingIndex;
+                int deviceIndex = DeviceFor(игрок);
+                var pad = deviceIndex < 0 ? null : joystick_FilteredStates[deviceIndex];
+                var js = deviceIndex < 0 ? null : joystick_States[deviceIndex];
+                var profile = PlayerBindingsStore.Get(pi);
+                bool Press(string action) => profile.Pressed(action, key_State, pad);
+                bool Held(string action) => profile.Pressed(action, key_State, pad, true);
                 // --- F9: открепиться от транспорта ---
-                if (key_State[KeyBindings.DetachTransport] && игрок.управляемыйОбъект != null)
+                if (Press("DetachTransport") && игрок.управляемыйОбъект != null)
 				{
 					игрок.управляемыйОбъект.управление = Управление.Автоматическое;
 					игрок.управляемыйОбъект = null;
@@ -1128,156 +1132,89 @@ namespace Trancity
 					игрок.объектПривязки = null;
 				}
 
-                int num3 = -1;
-                for (int l = 0; l < joystickDevices.Length; l++)
+                if ((buttons[1] && !_lastMouseButtons[1]) || Press("JoystickAttach"))
+                    Привязывать(игрок, key_State.IsDirtyPressed(Key.LeftShift) || key_State.IsDirtyPressed(Key.RightShift));
+                if (!MyDirect3D.вид_сверху)
                 {
-                    if (игрок.inputGuid == deviceGuids[l]) { num3 = l; break; }
-                }
-
-                if (num3 == -1)
-                {
-                    if (buttons[1] && !_lastMouseButtons[1]) Привязывать(игрок);
-
-                    if (!MyDirect3D.вид_сверху)
+                    if (!buttons[0])
                     {
-                        if (!buttons[0])
-                        {
-                            игрок.cameraRotationChange.x -= 0.001 * x;
-                            игрок.cameraRotationChange.y -= 0.001 * y;
-                        }
-                        else
-                        {
-                            DoublePoint dp = new DoublePoint(игрок.cameraPositionChange.x, игрок.cameraPositionChange.z)
-                                             / new DoublePoint(игрок.cameraRotation.x);
-                            dp.x -= 0.01 * y;
-                            dp.y -= 0.01 * x;
-                            игрок.cameraPositionChange.x = (dp * new DoublePoint(игрок.cameraRotation.x)).x;
-                            игрок.cameraPositionChange.z = (dp * new DoublePoint(игрок.cameraRotation.x)).y;
-                        }
-                        игрок.cameraPositionChange.y += 0.001 * z;
+                        игрок.cameraRotationChange.x -= 0.001 * x;
+                        игрок.cameraRotationChange.y -= 0.001 * y;
                     }
                     else
                     {
-                        MyDirect3D.масштаб += 0.001 * z;
-                        if (MyDirect3D.масштаб <= 2.5) MyDirect3D.масштаб = 2.5;
-                        if (buttons[0])
-                        {
-                            DoublePoint dp2 = new DoublePoint(игрок.cameraPositionChange.x, игрок.cameraPositionChange.z);
-                            dp2.x += 0.01 * x;
-                            dp2.y -= 0.01 * y;
-                            игрок.cameraPositionChange.x = dp2.x;
-                            игрок.cameraPositionChange.z = dp2.y;
-                        }
+                        DoublePoint dp = new DoublePoint(игрок.cameraPositionChange.x, игрок.cameraPositionChange.z)
+                                         / new DoublePoint(игрок.cameraRotation.x);
+                        dp.x -= 0.01 * y;
+                        dp.y -= 0.01 * x;
+                        игрок.cameraPositionChange.x = (dp * new DoublePoint(игрок.cameraRotation.x)).x;
+                        игрок.cameraPositionChange.z = (dp * new DoublePoint(игрок.cameraRotation.x)).y;
                     }
-                    _lastMouseButtons = buttons;
+                    игрок.cameraPositionChange.y += 0.001 * z;
                 }
                 else
                 {
-                    FilteredJoystickState fjs = joystick_FilteredStates[num3];
-                    JoystickState js = joystick_States[num3];
-
-                    // ★ Все бинды читаем один раз на игрока.
-                    int bAttach = KeyBindings.JoyButtonFor(pi, "JoystickAttach");
-                    int bLookMod = KeyBindings.JoyButtonFor(pi, "JoystickLookModifier");
-                    int bLookAct = KeyBindings.JoyButtonFor(pi, "JoystickLookActivate");
-
-                    if (bAttach >= 0 && fjs[bAttach]) Привязывать(игрок);
-
-                    double jx = 0.05 * js.X / 1024.0;
-                    double jy = 0.02 * js.Y / 1024.0;
-                    double jz = 0.05 * js.Z / 1024.0;
-
-                    int[] povs = js.GetPointOfViewControllers();
-                    int povRaw = (povs != null && povs.Length > 0) ? povs[0] : -1;
-                    switch (povRaw)
+                    MyDirect3D.масштаб += 0.001 * z;
+                    if (MyDirect3D.масштаб <= 2.5) MyDirect3D.масштаб = 2.5;
+                    if (buttons[0])
                     {
-                        case 0: jz = 0.04; break;
-                        case 18000: jz = -0.04; break;
-                        default: jz = 0.0; break;
-                    }
-
-                    bool lookModActive = (bLookMod >= 0 && fjs[bLookMod, false]);
-
-                    if (игрок.управляемыйОбъект != null
-                        && игрок.управляемыйОбъект is Безрельсовый_Транспорт
-                        && игрок.управляемыйОбъект.управление.ручное)
-                    {
-                        if (!lookModActive)
-                        {
-                            bool lookActActive = false;
-                            if (bLookAct >= 0)
-                                lookActActive = fjs[bLookAct, false];
-                            else
-                            {
-                                int defBtn = 6;
-                                if (((Transport)игрок.управляемыйОбъект).система_управления
-                                        is Система_управления.Автобусная)
-                                    defBtn = 10;
-                                lookActActive = fjs[defBtn, false];
-                            }
-
-                            if (lookActActive)
-                            {
-                                игрок.cameraRotationChange.x -= jx;
-                                игрок.cameraRotationChange.y -= jy;
-                            }
-                        }
-                        else
-                        {
-                            DoublePoint dp3 = new DoublePoint(игрок.cameraPositionChange.x, игрок.cameraPositionChange.z)
-                                              / new DoublePoint(игрок.cameraRotation.x);
-                            dp3.x -= 10.0 * jy;
-                            dp3.y -= 10.0 * jx;
-                            игрок.cameraPositionChange.x = (dp3 * new DoublePoint(игрок.cameraRotation.x)).x;
-                            игрок.cameraPositionChange.z = (dp3 * new DoublePoint(игрок.cameraRotation.x)).y;
-                            игрок.cameraPositionChange.y += jz;
-                        }
-                    }
-                    else if (!lookModActive)
-                    {
-                        игрок.cameraRotationChange.x -= jx;
-                        игрок.cameraRotationChange.y -= jy;
-                    }
-                    else
-                    {
-                        DoublePoint dp4 = new DoublePoint(игрок.cameraPositionChange.x, игрок.cameraPositionChange.z)
-                                          / new DoublePoint(игрок.cameraRotation.x);
-                        dp4.x -= 10.0 * jy;
-                        dp4.y -= 10.0 * jx;
-                        игрок.cameraPositionChange.x = (dp4 * new DoublePoint(игрок.cameraRotation.x)).x;
-                        игрок.cameraPositionChange.z = (dp4 * new DoublePoint(игрок.cameraRotation.x)).y;
-                        игрок.cameraPositionChange.y += jz;
+                        DoublePoint dp2 = new DoublePoint(игрок.cameraPositionChange.x, игрок.cameraPositionChange.z);
+                        dp2.x += 0.01 * x;
+                        dp2.y -= 0.01 * y;
+                        игрок.cameraPositionChange.x = dp2.x;
+                        игрок.cameraPositionChange.z = dp2.y;
                     }
                 }
-
+                // Оси руля и педалей управляют камерой только при явной команде.
+                if (js != null && Held("JoystickLookModifier"))
+                {
+                    var rotation = new DoublePoint(игрок.cameraRotation.x);
+                    var delta = new DoublePoint(игрок.cameraPositionChange.x, игрок.cameraPositionChange.z) / rotation;
+                    delta.x -= 0.2 * js.Y / MyDirectInput.AxisRange;
+                    delta.y -= 0.5 * js.X / MyDirectInput.AxisRange;
+                    игрок.cameraPositionChange.x = (delta * rotation).x;
+                    игрок.cameraPositionChange.z = (delta * rotation).y;
+                    int[] hats = js.GetPointOfViewControllers();
+                    if (hats.Length > 0) игрок.cameraPositionChange.y += hats[0] == 0 ? 0.04 : hats[0] == 18000 ? -0.04 : 0;
+                }
+                else if (js != null && Held("JoystickLookActivate"))
+                {
+                    игрок.cameraRotationChange.x -= 0.05 * js.X / MyDirectInput.AxisRange;
+                    игрок.cameraRotationChange.y -= 0.02 * js.Y / MyDirectInput.AxisRange;
+                }
                 if (игрок.управляемыйОбъект == null) continue;
                 // Запоминаем транспорт, к которому игрок привязан — для диагностики.
                 if (игрок.объектПривязки != null && игрок.управляемыйОбъект is Transport debugT)
                     Transport.DebugAttached = debugT;
                 Transport transport2 = (Transport)игрок.управляемыйОбъект;
-
-				if (num3 == -1)
-				{
-					if (key_State[KeyBindings.ToggleAuto])
+                // Возврат доступен и при привязке к боту. После перестановки пропускаем
+                // остальные команды этого игрока до следующего опроса клавиатуры.
+                if (Press("ReturnToRoad") && transport2.ВернутьНаДорогу(мир)) continue;
+                if (pad != null && (Press("ToggleManual") || Press("ToggleAuto")))
+                {
+                    transport2.управление = Press("ToggleManual") ? Управление.Ручное : Управление.Автоматическое;
+                }
+                else if (pad == null)
+                {
+					if (Press("ToggleAuto"))
 					{
 						transport2.управление.автоматическое = !transport2.управление.автоматическое;
-						transport2.currentStop = (transport2.nextStop = null);
-						transport2.stopIndex = 0;
+						// Переключение управления сохраняет прогресс текущего рейса.
 					}
-					if (key_State[KeyBindings.ToggleManual]) transport2.управление.ручное = !transport2.управление.ручное;
-
+					if (Press("ToggleManual")) transport2.управление.ручное = !transport2.управление.ручное;
+                }
+                if (Press("Headlights") && (pad != null || transport2.управление.ручное))
+                    transport2.включены_фары = !transport2.включены_фары;
 					if (transport2.управление.ручное)
 					{
-                        // стало (pi — индекс игрока в цикле)
-                        if (key_State[KeyBindings.For(pi, "Power")])
-                            transport2.включен = !transport2.включен;
+                    if (Press("Power")) transport2.включен = !transport2.включен;
 
-                        if (key_State[KeyBindings.DoorsDriver])
+                        if (Press("DoorsDriver"))
 						{
 							if (!transport2.двери_водителя_закрыты) transport2.ОткрытьДвериВодителя(открыть: false);
 							else if (!transport2.двери_водителя_открыты) transport2.ОткрытьДвериВодителя(открыть: true);
 						}
-						if (key_State[KeyBindings.DoorsAll])
+						if (Press("DoorsAll"))
 						{
 							if (!transport2.двери_закрыты) transport2.ОткрытьДвери(открыть: false);
 							else if (!transport2.двери_открыты) transport2.ОткрытьДвери(открыть: true);
@@ -1293,8 +1230,7 @@ namespace Trancity
 						if (key_State[Key.D3]) { if (!transport2.ДверьЗакрыта(2)) transport2.ОткрытьДвери(2, false); else if (!transport2.ДверьОткрыта(2)) transport2.ОткрытьДвери(2, true); }
 						if (key_State[Key.D4]) { if (!transport2.ДверьЗакрыта(3)) transport2.ОткрытьДвери(3, false); else if (!transport2.ДверьОткрыта(3)) transport2.ОткрытьДвери(3, true); }
 						if (key_State[Key.D5]) { if (!transport2.ДверьЗакрыта(4)) transport2.ОткрытьДвери(4, false); else if (!transport2.ДверьОткрыта(4)) transport2.ОткрытьДвери(4, true); }
-						if (key_State[KeyBindings.StandBrake]) transport2.stand_brake = !transport2.stand_brake;
-						if (key_State[KeyBindings.Headlights])  transport2.включены_фары = !transport2.включены_фары;
+						if (Press("StandBrake")) transport2.stand_brake = !transport2.stand_brake;
 					}
 					if (игрок.объектПривязки != null)
 					{
@@ -1303,14 +1239,21 @@ namespace Trancity
 						if (key_State[Key.F3]) transport2.SetCamera(2, игрок);
 						if (key_State[Key.F4]) transport2.SetCamera(3, игрок);
 					}
-				}
-
+                if (!transport2.управление.ручное) continue;
+                double gas = 0, brake = 0;
+                if (js != null) PlayerBindingsStore.ReadPedals(js, profile, out gas, out brake);
+                if (gas < 0.01) gas = 0;
+                if (brake < 0.01) brake = 0;
+                // Передаём отпускание педалей один раз, затем клавиатура может удерживать позицию.
+                bool tram = transport2 is Трамвай;
+                bool digitalPedals = Held(tram ? "ControllerUp" : "AirBrakeUp") ||
+                    Held(tram ? "ControllerDown" : "AirBrakeDown") || Held("Neutral");
+                bool applyPedals = !digitalPedals && (игрок.pedalsActive || gas > 0 || brake > 0);
+                игрок.pedalsActive = gas > 0 || brake > 0;
 				if (игрок.управляемыйОбъект is Трамвай)
 				{
 					Трамвай трамвай = (Трамвай)игрок.управляемыйОбъект;
-					if (num3 == -1 && трамвай.управление.ручное)
-					{
-						if (key_State[KeyBindings.Pantograph])
+						if (Press("Pantograph"))
 						{
 							if (трамвай.токоприёмник.опущен)
 							{
@@ -1328,164 +1271,39 @@ namespace Trancity
 						if (трамвай.система_управления is Система_управления.РКСУ_Трамвай)
 						{
 							var рКСУ = (Система_управления.РКСУ_Трамвай)трамвай.система_управления;
-							if (key_State[KeyBindings.Reverser] && трамвай.скорость == 0.0 && рКСУ.позиция_контроллера == 0)
+                            if (applyPedals)
+                                рКСУ.позиция_контроллера = brake > 0.05 ? рКСУ.позиция_min : (int)Math.Round(gas * рКСУ.позиция_max);
+							if (Press("Reverser") && трамвай.скорость == 0.0 && рКСУ.позиция_контроллера == 0)
 								рКСУ.позиция_реверсора = -рКСУ.позиция_реверсора;
-							if (key_State[KeyBindings.ControllerDown] && рКСУ.позиция_контроллера > рКСУ.позиция_min) рКСУ.позиция_контроллера--;
-							else if (key_State[KeyBindings.ControllerUp] && рКСУ.позиция_контроллера < рКСУ.позиция_max) рКСУ.позиция_контроллера++;
-                            if (key_State[KeyBindings.Neutral])
+							if (Press("ControllerDown") && рКСУ.позиция_контроллера > рКСУ.позиция_min) рКСУ.позиция_контроллера--;
+							else if (Press("ControllerUp") && рКСУ.позиция_контроллера < рКСУ.позиция_max) рКСУ.позиция_контроллера++;
+                            if (Press("Neutral"))
                             {
                                 рКСУ.позиция_контроллера = 0;
                             }
                         }
 
-							if (key_State[KeyBindings.TurnSignalLeft])
+							if (Press("TurnSignalLeft"))
 							{
 								if (трамвай.указатель_поворота >= 0) { трамвай.указатель_поворота = -1; трамвай.аварийная_сигнализация = false; }
 								else трамвай.указатель_поворота = 0;
 							}
-							if (key_State[KeyBindings.TurnSignalRight])
+							if (Press("TurnSignalRight"))
 							{
 								if (трамвай.указатель_поворота <= 0) { трамвай.указатель_поворота = 1; трамвай.аварийная_сигнализация = false; }
 								else трамвай.указатель_поворота = 0;
 							}
 						
-						else if (трамвай.скорость == 0.0
-						      && трамвай.двери_водителя_открыты
-						      && трамвай.передняя_ось.текущий_рельс.следующие_рельсы.Length > 1
-						      && трамвай.передняя_ось.пройденное_расстояние_по_рельсу > трамвай.передняя_ось.текущий_рельс.Длина - 15.0)
-						{
-							if (key_State[KeyBindings.TurnLeft])  трамвай.передняя_ось.текущий_рельс.следующий_рельс = 0;
-							if (key_State[KeyBindings.TurnRight]) трамвай.передняя_ось.текущий_рельс.следующий_рельс = 1;
-						}
-						if (key_State[KeyBindings.Hazard]) трамвай.аварийная_сигнализация = !трамвай.аварийная_сигнализация;
-
-					}
-                    else if (num3 != -1)
-                    {
-                        FilteredJoystickState fjs2 = joystick_FilteredStates[num3];
-                        JoystickState js2 = joystick_States[num3];
-                        PlayerBindings pb2 = PlayerBindingsStore.Get(pi);
-
-                        int pov = js2.GetPointOfViewControllers()[0];
-                        if (pov >= 0) pov = (int)Math.Round((double)pov * 1.0 / 4500.0);
-
-                        // ★ Читаем бинды один раз на игрока.
-                        int b2ToggleAuto = KeyBindings.JoyButtonFor(pi, "ToggleAuto");
-                        int b2Power = KeyBindings.JoyButtonFor(pi, "Power");
-                        int b2Pantograph = KeyBindings.JoyButtonFor(pi, "Pantograph");
-                        int b2DoorsDriver = KeyBindings.JoyButtonFor(pi, "DoorsDriver");
-                        int b2DoorsAll = KeyBindings.JoyButtonFor(pi, "DoorsAll");
-                        int b2Reverser = KeyBindings.JoyButtonFor(pi, "Reverser");
-
-                        if (b2ToggleAuto >= 0 && fjs2[b2ToggleAuto])
-                        {
-                            трамвай.управление.автоматическое = !трамвай.управление.автоматическое;
-                            трамвай.управление.ручное = !трамвай.управление.ручное;
-                        }
-
-                        if (трамвай.управление.ручное)
-                        {
-                            if (b2Power >= 0 && fjs2[b2Power])
-                                трамвай.включен = !трамвай.включен;
-
-                            if (b2Pantograph >= 0 && fjs2[b2Pantograph])
-                            {
-                                if (трамвай.токоприёмник.опущен)
-                                {
-                                    трамвай.токоприёмник.НайтиПровод(мир.контактныеПровода2);
-                                    if (трамвай.токоприёмник.Провод != null)
-                                        трамвай.токоприёмник.поднимается = true;
-                                }
-                                else if (трамвай.токоприёмник.поднят)
-                                    трамвай.токоприёмник.поднимается = false;
-                            }
-
-                            if (b2DoorsDriver >= 0 && fjs2[b2DoorsDriver])
-                            {
-                                if (!трамвай.двери_водителя_закрыты) трамвай.ОткрытьДвериВодителя(false);
-                                else if (!трамвай.двери_водителя_открыты) трамвай.ОткрытьДвериВодителя(true);
-                            }
-                            if (b2DoorsAll >= 0 && fjs2[b2DoorsAll])
-                            {
-                                if (!трамвай.двери_закрыты) трамвай.ОткрытьДвери(false);
-                                else if (!трамвай.двери_открыты) трамвай.ОткрытьДвери(true);
-                            }
-
-                            if (трамвай.система_управления is Система_управления.РКСУ_Трамвай)
-                            {
-                                var рКСУ2 = (Система_управления.РКСУ_Трамвай)трамвай.система_управления;
-
-                                // ★ Приоритет осям газа/тормоза, если они назначены.
-                                bool useAxes = (pb2.ThrottleAxis >= 0 || pb2.BrakeAxis >= 0);
-
-                                if (useAxes)
-                                {
-                                    double throttle = pb2.ThrottleAxis >= 0
-                                        ? (PlayerBindingsStore.GetAxisValue(js2, pb2.ThrottleAxis, pb2.ThrottleInvert) + 1024.0) / 2048.0
-                                        : 0.0;
-                                    double brake = pb2.BrakeAxis >= 0
-                                        ? (PlayerBindingsStore.GetAxisValue(js2, pb2.BrakeAxis, pb2.BrakeInvert) + 1024.0) / 2048.0
-                                        : 0.0;
-
-                                    if (throttle < 0.05) throttle = 0;
-                                    if (brake < 0.05) brake = 0;
-
-                                    if (brake > 0.05)
-                                    {
-                                        рКСУ2.позиция_контроллера = рКСУ2.позиция_min;
-                                    }
-                                    else
-                                    {
-                                        рКСУ2.позиция_контроллера = (int)Math.Round(throttle * рКСУ2.позиция_max);
-                                    }
-                                }
-                                else
-                                {
-                                    // старое поведение: геймпад, Z-ось как «единая педаль»
-                                    switch (-5 * js2.RotationZ / 1024)
-                                    {
-                                        case -5: рКСУ2.позиция_контроллера = -5; break;
-                                        case -4: if (рКСУ2.позиция_контроллера > -4) рКСУ2.позиция_контроллера = -4; break;
-                                        case -3: if (рКСУ2.позиция_контроллера > -3) рКСУ2.позиция_контроллера = -3; break;
-                                        case -2: if (рКСУ2.позиция_контроллера > -2) рКСУ2.позиция_контроллера = -2; break;
-                                        case -1: if (рКСУ2.позиция_контроллера > -1) рКСУ2.позиция_контроллера = -1; break;
-                                        case 0:
-                                            if (js2.RotationZ > 0) { if (рКСУ2.позиция_контроллера > 0) рКСУ2.позиция_контроллера = 0; }
-                                            else if (js2.RotationZ < 0 && рКСУ2.позиция_контроллера < 0) рКСУ2.позиция_контроллера = 0;
-                                            break;
-                                        case 1: if (рКСУ2.позиция_контроллера < 1) рКСУ2.позиция_контроллера = 1; break;
-                                        case 2: if (рКСУ2.позиция_контроллера < 1) рКСУ2.позиция_контроллера = 1; break;
-                                        case 3: if (рКСУ2.позиция_контроллера < 2) рКСУ2.позиция_контроллера = 2; break;
-                                        case 4: if (рКСУ2.позиция_контроллера < 3) рКСУ2.позиция_контроллера = 3; break;
-                                        case 5: рКСУ2.позиция_контроллера = 4; break;
-                                    }
-                                }
-
-                                if (b2Reverser >= 0 && fjs2[b2Reverser]
-                                    && трамвай.скорость == 0.0
-                                    && рКСУ2.позиция_контроллера == 0)
-                                    рКСУ2.позиция_реверсора = -рКСУ2.позиция_реверсора;
-                            }
-
-                            switch (pov)
-                            {
-                                case 0: трамвай.указатель_поворота = 0; трамвай.аварийная_сигнализация = false; break;
-                                case 2: трамвай.указатель_поворота = 1; трамвай.аварийная_сигнализация = false; break;
-                                case 4: трамвай.указатель_поворота = 0; трамвай.аварийная_сигнализация = true; break;
-                                case 6: трамвай.указатель_поворота = -1; трамвай.аварийная_сигнализация = false; break;
-                            }
-                        }
-                    }
+						if (Press("TurnLeft"))
+                            трамвай.передняя_ось?.текущий_рельс?.ПеревестиВручную(трамвай, 0);
+                        else if (Press("TurnRight"))
+                            трамвай.передняя_ось?.текущий_рельс?.ПеревестиВручную(трамвай, 1);
+                        if (Press("Hazard")) трамвай.аварийная_сигнализация = !трамвай.аварийная_сигнализация;
                 }
-
 				if (!(игрок.управляемыйОбъект is Троллейбус)) continue;
 				Троллейбус троллейбус = (Троллейбус)игрок.управляемыйОбъект;
 
-				if (num3 == -1)
-				{
-					if (!троллейбус.управление.ручное) continue;
-
-					if (троллейбус.штанги.Length == 2 && key_State[KeyBindings.Pantograph])
+					if (троллейбус.штанги.Length == 2 && Press("Pantograph"))
 					{
 						if (троллейбус.штанги[0].Опущена && троллейбус.штанги[1].Опущена)
 						{
@@ -1504,64 +1322,76 @@ namespace Trancity
 					if (троллейбус.система_управления is Система_управления.РКСУ_Троллейбус)
 					{
 						var рКСУ = (Система_управления.РКСУ_Троллейбус)троллейбус.система_управления;
-						if (key_State[KeyBindings.Reverser] && троллейбус.скорость == 0.0 && рКСУ.позиция_контроллера == 0)
+                        if (applyPedals)
+                        {
+                            рКСУ.позиция_контроллера = brake > 0.05 ? -2 : (int)Math.Round(gas * 4);
+                            рКСУ.пневматический_тормоз = brake > 0.05 ? brake : 0;
+                        }
+						if (Press("Reverser") && троллейбус.скорость == 0.0 && рКСУ.позиция_контроллера == 0)
 							рКСУ.позиция_реверсора = -рКСУ.позиция_реверсора;
 
-						if (key_State.IsDirtyPressed(KeyBindings.AirBrakeDown))
+						if (Held("AirBrakeDown"))
 						{
 							if (рКСУ.пневматический_тормоз > 0.0 && рКСУ.пневматический_тормоз < 1.0) рКСУ.пневматический_тормоз += 0.05;
 						}
-						else if (key_State.IsDirtyPressed(KeyBindings.AirBrakeUp) && рКСУ.пневматический_тормоз > 0.0)
+						else if (Held("AirBrakeUp") && рКСУ.пневматический_тормоз > 0.0)
 						{
 							рКСУ.пневматический_тормоз -= 0.05;
 							if (рКСУ.пневматический_тормоз < 0.0) рКСУ.пневматический_тормоз = 0.0;
 						}
 
-						if (key_State[KeyBindings.AirBrakeDown])
+						if (Press("AirBrakeDown"))
 						{
 							if (рКСУ.позиция_контроллера > рКСУ.позиция_min) рКСУ.позиция_контроллера--;
 							else if (рКСУ.пневматический_тормоз == 0.0) рКСУ.пневматический_тормоз = 0.05;
 						}
-						else if (key_State[KeyBindings.AirBrakeUp] && рКСУ.позиция_контроллера < рКСУ.позиция_max && рКСУ.пневматический_тормоз == 0.0)
+						else if (Press("AirBrakeUp") && рКСУ.позиция_контроллера < рКСУ.позиция_max && рКСУ.пневматический_тормоз == 0.0)
 							рКСУ.позиция_контроллера++;
 
-                        if (key_State[KeyBindings.Neutral])
+                        if (Press("Neutral"))
                         {
                             рКСУ.позиция_контроллера = 0;
                             рКСУ.пневматический_тормоз = 0.0;
                         }
 
-                        if (key_State[KeyBindings.BatteryPower] && троллейбус.ах != null)
+                        if (Press("BatteryPower") && троллейбус.ах != null)
 							троллейбус.ах.включён = !троллейбус.ах.включён;
 					}
 
 					if (троллейбус.система_управления is Система_управления.КП_Авто)
 					{
 						var кП = (Система_управления.КП_Авто)троллейбус.система_управления;
-						if (key_State[KeyBindings.TransmissionDown] && кП.режим > 0 && ((кП.текущий_режим != "R" && кП.текущий_режим != "N") || (кП.положение_педалей == -1.0 && троллейбус.скорость == 0.0))) кП.режим--;
-						if (key_State[KeyBindings.TransmissionUp] && кП.режим < кП.режимы.Length - 1 && ((кП.текущий_режим != "P" && кП.текущий_режим != "N") || (кП.положение_педалей == -1.0 && троллейбус.скорость == 0.0))) кП.режим++;
+                        if (applyPedals) кП.положение_педалей = gas - brake;
+						if (Press("TransmissionDown") && кП.режим > 0 && ((кП.текущий_режим != "R" && кП.текущий_режим != "N") || (кП.положение_педалей == -1.0 && троллейбус.скорость == 0.0))) кП.режим--;
+						if (Press("TransmissionUp") && кП.режим < кП.режимы.Length - 1 && ((кП.текущий_режим != "P" && кП.текущий_режим != "N") || (кП.положение_педалей == -1.0 && троллейбус.скорость == 0.0))) кП.режим++;
 
-						if (key_State.IsDirtyPressed(KeyBindings.AirBrakeDown))
+						if (Held("AirBrakeDown"))
 						{
 							if (кП.положение_педалей <= 0.0) { кП.положение_педалей -= World.прошлоВремени * 5.0 / 3.0; if (кП.положение_педалей < -1.0) кП.положение_педалей = -1.0; }
-							if (кП.положение_педалей > 0.0) { кП.положение_педалей -= World.прошлоВремени * 5.0 / 3.0; if (кП.положение_педалей < 0.0) { кП.положение_педалей = 0.0; key_State.keyticks[208] = 1; } }
+							if (кП.положение_педалей > 0.0) { кП.положение_педалей -= World.прошлоВремени * 5.0 / 3.0; if (кП.положение_педалей < 0.0) { кП.положение_педалей = 0.0; } }
 						}
-						else if (key_State.IsDirtyPressed(KeyBindings.AirBrakeUp))
+						else if (Held("AirBrakeUp"))
 						{
 							if (кП.положение_педалей >= 0.0) { кП.положение_педалей += World.прошлоВремени * 5.0 / 3.0; if (кП.положение_педалей > 1.0) кП.положение_педалей = 1.0; }
-							if (кП.положение_педалей < 0.0) { кП.положение_педалей += World.прошлоВремени * 5.0 / 3.0; if (кП.положение_педалей > 0.0) { кП.положение_педалей = 0.0; key_State.keyticks[200] = 1; } }
+							if (кП.положение_педалей < 0.0) { кП.положение_педалей += World.прошлоВремени * 5.0 / 3.0; if (кП.положение_педалей > 0.0) { кП.положение_педалей = 0.0; } }
 						}
-                        if (key_State[KeyBindings.Neutral])
+                        if (Press("Neutral"))
                         {
-                            кП.режим = 2;          // "N"
+                             // Выбег отпускает педали, сохраняя режим коробки.
                             кП.положение_педалей = 0.0;
                         }
                     }
 
-                    if (!fmouse)
+                    if (js != null && profile.SteerAxis >= 0 && !Held("TurnLeft") && !Held("TurnRight")
+                        && !(keyboard_steering_hold_mode && key_State.IsDirtyPressed(Key.Space)))
                     {
-                        bool leftHeld = key_State.IsDirtyPressed(KeyBindings.TurnLeft);
-                        bool rightHeld = key_State.IsDirtyPressed(KeyBindings.TurnRight);
+                        double steer = PlayerBindingsStore.GetAxisValue(js, profile.SteerAxis, profile.SteerInvert) / (double)MyDirectInput.AxisRange;
+                        троллейбус.поворотРуля = PlayerBindingsStore.SteeringAngle(steer);
+                    }
+                    else if (!fmouse || js != null)
+                    {
+                        bool leftHeld = Held("TurnLeft");
+                        bool rightHeld = Held("TurnRight");
 
                         if (keyboard_steering_hold_mode)
                         {
@@ -1631,185 +1461,121 @@ namespace Trancity
                     }
                     else if (!buttons[0]) троллейбус.поворотРуля += x * 0.001;
 
-                    if (key_State[KeyBindings.TurnSignalLeft])
+                    if (Press("TurnSignalLeft"))
 					{
 						if (троллейбус.указатель_поворота >= 0) { троллейбус.указатель_поворота = -1; троллейбус.аварийная_сигнализация = false; }
 						else троллейбус.указатель_поворота = 0;
 					}
-					if (key_State[KeyBindings.TurnSignalRight])
+					if (Press("TurnSignalRight"))
 					{
 						if (троллейбус.указатель_поворота <= 0) { троллейбус.указатель_поворота = 1; троллейбус.аварийная_сигнализация = false; }
 						else троллейбус.указатель_поворота = 0;
 					}
-					if (key_State[KeyBindings.Hazard])
+					if (Press("Hazard"))
 					{
 						if (троллейбус.аварийная_сигнализация) { троллейбус.аварийная_сигнализация = false; continue; }
 						троллейбус.аварийная_сигнализация = true;
 						троллейбус.указатель_поворота = 0;
 					}
-					continue;
-				}
-
-                // Джойстик-ветка для троллейбуса
-                FilteredJoystickState fjs3 = joystick_FilteredStates[num3];
-                JoystickState js3 = joystick_States[num3];
-                PlayerBindings pb3 = PlayerBindingsStore.Get(pi);
-
-                int pov2 = js3.GetPointOfViewControllers()[0];
-                if (pov2 >= 0) pov2 = (int)Math.Round((double)pov2 * 1.0 / 4500.0);
-
-                // ★ Читаем бинды один раз на игрока.
-                int b3ToggleAuto = KeyBindings.JoyButtonFor(pi, "ToggleAuto");
-                int b3Headlights = KeyBindings.JoyButtonFor(pi, "Headlights");
-                int b3Power = KeyBindings.JoyButtonFor(pi, "Power");
-                int b3Pantograph = KeyBindings.JoyButtonFor(pi, "Pantograph");
-                int b3DoorsDriver = KeyBindings.JoyButtonFor(pi, "DoorsDriver");
-                int b3DoorsAll = KeyBindings.JoyButtonFor(pi, "DoorsAll");
-                int b3Reverser = KeyBindings.JoyButtonFor(pi, "Reverser");
-                int b3TransUp = KeyBindings.JoyButtonFor(pi, "TransmissionUp");
-                int b3TransDown = KeyBindings.JoyButtonFor(pi, "TransmissionDown");
-
-                if (b3ToggleAuto >= 0 && fjs3[b3ToggleAuto])
-                {
-                    троллейбус.управление.автоматическое = !троллейбус.управление.автоматическое;
-                    троллейбус.управление.ручное = !троллейбус.управление.ручное;
-                }
-                if (b3Headlights >= 0 && fjs3[b3Headlights])
-                    троллейбус.включены_фары = !троллейбус.включены_фары;
-
-                if (!троллейбус.управление.ручное) continue;
-
-                if (b3Power >= 0 && fjs3[b3Power])
-                    троллейбус.включен = !троллейбус.включен;
-
-                if (b3Pantograph >= 0 && fjs3[b3Pantograph] && троллейбус.штанги.Length > 1)
-                {
-                    if (троллейбус.штанги[0].Опущена && троллейбус.штанги[1].Опущена)
-                    {
-                        троллейбус.штанги[0].НайтиПровод(мир.контактныеПровода);
-                        if (троллейбус.штанги[0].Провод != null) троллейбус.штанги[0].поднимается = true;
-                        троллейбус.штанги[1].НайтиПровод(мир.контактныеПровода);
-                        if (троллейбус.штанги[1].Провод != null) троллейбус.штанги[1].поднимается = true;
-                    }
-                    else
-                    {
-                        троллейбус.штанги[0].поднимается = false;
-                        троллейбус.штанги[1].поднимается = false;
-                    }
-                }
-
-                if (b3DoorsDriver >= 0 && fjs3[b3DoorsDriver])
-                {
-                    if (!троллейбус.двери_водителя_закрыты) троллейбус.ОткрытьДвериВодителя(false);
-                    else if (!троллейбус.двери_водителя_открыты) троллейбус.ОткрытьДвериВодителя(true);
-                }
-                if (b3DoorsAll >= 0 && fjs3[b3DoorsAll])
-                {
-                    if (!троллейбус.двери_закрыты) троллейбус.ОткрытьДвери(false);
-                    else if (!троллейбус.двери_открыты) троллейбус.ОткрытьДвери(true);
-                }
-
-                // ★ Руль: если назначена ось — с неё. Иначе fallback на X-ось геймпада.
-                if (pb3.SteerAxis >= 0)
-                {
-                    double steer = PlayerBindingsStore.GetAxisValue(js3, pb3.SteerAxis, pb3.SteerInvert) / 1024.0;
-                    if (Math.Abs(steer) < 0.05) steer = 0;
-                    троллейбус.поворотРуля += steer * 1.5 * World.прошлоВремени;
-                }
-                else
-                {
-                    if (!fjs3[4, false] && !fjs3[6, false])
-                        троллейбус.поворотРуля += 0.5 * World.прошлоВремени * js3.X / 1024.0;
-                }
-
-                // ---------- РКСУ ----------
-                if (троллейбус.система_управления is Система_управления.РКСУ_Троллейбус)
-                {
-                    var рКСУ2 = (Система_управления.РКСУ_Троллейбус)троллейбус.система_управления;
-
-                    bool useAxes = (pb3.ThrottleAxis >= 0 || pb3.BrakeAxis >= 0);
-                    if (useAxes)
-                    {
-                        double throttle = pb3.ThrottleAxis >= 0
-                            ? (PlayerBindingsStore.GetAxisValue(js3, pb3.ThrottleAxis, pb3.ThrottleInvert) + 1024.0) / 2048.0
-                            : 0.0;
-                        double brake = pb3.BrakeAxis >= 0
-                            ? (PlayerBindingsStore.GetAxisValue(js3, pb3.BrakeAxis, pb3.BrakeInvert) + 1024.0) / 2048.0
-                            : 0.0;
-
-                        if (throttle < 0.05) throttle = 0;
-                        if (brake < 0.05) brake = 0;
-
-                        if (brake > 0.05)
-                        {
-                            рКСУ2.позиция_контроллера = -2;
-                            рКСУ2.пневматический_тормоз = brake * 0.6;
-                        }
-                        else
-                        {
-                            рКСУ2.позиция_контроллера = (int)Math.Round(throttle * 4.0);
-                            рКСУ2.пневматический_тормоз = 0.0;
-                        }
-                    }
-                    else
-                    {
-                        double rz = -1.0 * js3.RotationZ / 1024.0;
-                        if (rz >= -0.6) { рКСУ2.позиция_контроллера = (int)(4.0 * rz); рКСУ2.пневматический_тормоз = 0.0; }
-                        else { рКСУ2.позиция_контроллера = -2; рКСУ2.пневматический_тормоз = (0.0 - (rz + 0.6)) / 0.4; }
-                    }
-
-                    if (b3Reverser >= 0 && fjs3[b3Reverser]
-                        && троллейбус.скорость == 0.0
-                        && рКСУ2.позиция_контроллера == 0)
-                        рКСУ2.позиция_реверсора = -рКСУ2.позиция_реверсора;
-                }
-
-                // ---------- КП_Авто (АКПП) ----------
-                if (троллейбус.система_управления is Система_управления.КП_Авто)
-                {
-                    var кП2 = (Система_управления.КП_Авто)троллейбус.система_управления;
-
-                    bool useAxes = (pb3.ThrottleAxis >= 0 || pb3.BrakeAxis >= 0);
-                    if (useAxes)
-                    {
-                        double throttle = pb3.ThrottleAxis >= 0
-                            ? (PlayerBindingsStore.GetAxisValue(js3, pb3.ThrottleAxis, pb3.ThrottleInvert) + 1024.0) / 2048.0
-                            : 0.0;
-                        double brake = pb3.BrakeAxis >= 0
-                            ? (PlayerBindingsStore.GetAxisValue(js3, pb3.BrakeAxis, pb3.BrakeInvert) + 1024.0) / 2048.0
-                            : 0.0;
-                        кП2.положение_педалей = throttle - brake;
-                    }
-                    else
-                    {
-                        double rz = -1.0 * js3.RotationZ / 1024.0;
-                        кП2.положение_педалей = rz;
-                    }
-
-                    if (b3TransDown >= 0 && fjs3[b3TransDown]
-                        && кП2.режим > 0
-                        && ((кП2.текущий_режим != "R" && кП2.текущий_режим != "N")
-                            || (кП2.положение_педалей == -1.0 && троллейбус.скорость == 0.0)))
-                        кП2.режим--;
-
-                    if (b3TransUp >= 0 && fjs3[b3TransUp]
-                        && кП2.режим < кП2.режимы.Length - 1
-                        && ((кП2.текущий_режим != "P" && кП2.текущий_режим != "N")
-                            || (кП2.положение_педалей == -1.0 && троллейбус.скорость == 0.0)))
-                        кП2.режим++;
-                }
-
-                switch (pov2)
-                {
-                    case 0: троллейбус.указатель_поворота = 0; троллейбус.аварийная_сигнализация = false; break;
-                    case 2: троллейбус.указатель_поворота = 1; троллейбус.аварийная_сигнализация = false; break;
-                    case 4: троллейбус.указатель_поворота = 0; троллейбус.аварийная_сигнализация = true; break;
-                    case 6: троллейбус.указатель_поворота = -1; троллейбус.аварийная_сигнализация = false; break;
-                }
             }
+            _lastMouseButtons = buttons;
             NetworkSend();
         }
-        public static int _deviceLostFailCount = 0;
+
+
+        private static string SwitchKey(int player, string action)
+        {
+            Key key = KeyBindings.For(player, action);
+            if (key == Key.LeftArrow) return "←";
+            if (key == Key.RightArrow) return "→";
+            if (key == Key.Comma) return ",";
+            return key == Key.Unknown ? "—" : key.ToString();
+        }
+
+        private static string BranchDirection(Рельс rail, int branch)
+        {
+            Road[] branches = rail.следующиеДороги;
+            if (branch < 0 || branch >= branches.Length || branches[branch] == null) return "—";
+            Road next = branches[branch];
+            double angle = RouteHints.ОтклонениеПродолжения(rail, next);
+            if (next.кривая && Math.Abs(angle) < 0.35)
+                angle = RouteHints.ИзгибСплайна(next);
+            if (angle > 0.35) return Localization.Hud("HudLeft", "Налево", "Left");
+            if (angle < -0.35) return Localization.Hud("HudRight", "Направо", "Right");
+            return Localization.Hud("HudGoStraight", "Прямо", "Straight");
+        }
+
+        internal static string SwitchInfo(Трамвай tram, int player)
+        {
+            var axle = tram.передняя_ось;
+            var rail = axle?.текущий_рельс;
+            string none = Localization.Hud("HudNoSwitch", "Впереди нет", "None ahead");
+            if (rail == null) return none;
+            double distance = Math.Max(0, rail.Длина - axle.пройденное_расстояние_по_рельсу);
+            string meters = Localization.Hud("HudMeters", "м", "m");
+            for (int step = 0; step < 32; step++)
+            {
+                Road[] branches = rail.следующиеДороги;
+                if (branches == null || branches.Length == 0)
+                    return Localization.Hud("HudEndAhead", "Тупик через ", "Dead end in ") + distance.ToString("0.#") + " " + meters;
+                if (branches.Length == 1)
+                {
+                    rail = branches[0] as Рельс;
+                    if (rail == null || rail == axle.текущий_рельс) return none;
+                    distance += rail.Длина;
+                    continue;
+                }
+
+                bool here = step == 0;
+                bool busy = here ? rail.ЗанятаДругим(tram) : rail.СтрелкаЗахвачена && rail.ВладелецСтрелки != tram;
+                string state = busy ? Localization.Hud("HudSwitchBusy", "занята", "occupied")
+                    : rail.РучнойПеревод ? Localization.Hud("HudSwitchManual", "вручную", "manual")
+                    : rail.СтрелкаЗахвачена ? Localization.Hud("HudSwitchAuto", "автоматически", "automatic")
+                    : Localization.Hud("HudSwitchFree", "свободна", "free");
+                string text = distance.ToString("0.#") + " " + meters + " · " +
+                    BranchDirection(rail, rail.следующий_рельс) + " · " + state;
+
+                Road[] path = tram.рейс?.pathes;
+                if (path != null && path.Length > 0)
+                {
+                    int start = tram.рейс_index;
+                    if (start < 0 || start >= path.Length) start = 0;
+                    int at = Array.IndexOf(path, rail, start);
+                    if (at < 0 && here) at = Array.IndexOf(path, rail);
+                    if (at < 0 && here) text += "\n" + Localization.Hud("HudOffRoute", "Вне маршрута", "Off route");
+                    if (at >= 0 && at + 1 < path.Length)
+                    {
+                        int target = Array.IndexOf(branches, path[at + 1]);
+                        if (target >= 0)
+                            text += "\n" + Localization.Hud("HudSwitchRoute", "По маршруту: ", "Route: ") +
+                                BranchDirection(rail, target);
+                    }
+                }
+                if (busy) return text + "\n" + Localization.Hud("HudSwitchWait", "Пропустите другой трамвай", "Wait for the other tram");
+                if (!here || distance > Рельс.ManualSwitchRange)
+                    return text + "\n" + Localization.Hud("HudSwitchApproach", "Для перевода остановитесь на участке стрелки за 25 м или ближе", "Stop on the switch track within 25 m");
+                if (!tram.управление.ручное)
+                    return text + "\n" + SwitchKey(player, "ToggleManual") + Localization.Hud("HudSwitchEnable", " — включить ручное управление", " — enable manual control");
+                if (tram.скорость != 0)
+                    return text + "\n" + Localization.Hud("HudSwitchStop", "Для перевода остановитесь", "Stop to change the switch");
+                if (!tram.двери_водителя_открыты)
+                    return text + "\n" + SwitchKey(player, "DoorsDriver") + Localization.Hud("HudSwitchOpen", " — открыть дверь водителя", " — open driver's door");
+                return text + "\n" + SwitchKey(player, "TurnLeft") + " — " + BranchDirection(rail, 0)
+                    + "    " + SwitchKey(player, "TurnRight") + " — " + BranchDirection(rail, 1);
+            }
+            return none;
+        }
+
+        private static string SignalText(Сигналы signal)
+        {
+            switch (signal)
+            {
+                case Сигналы.Зелёный: return Localization.Hud("HudGreen", "Зелёный", "Green");
+                case Сигналы.Жёлтый: return Localization.Hud("HudYellow", "Жёлтый", "Yellow");
+                case Сигналы.Красный: return Localization.Hud("HudRed", "Красный", "Red");
+                default: return Localization.Hud("HudNone", "Нет", "None");
+            }
+        }
 
         public void Render()
         {
@@ -1847,29 +1613,9 @@ namespace Trancity
                 if ((DateTime.Now - MainForm.last_restore_time).TotalMilliseconds < 500)
                     return;
 
-                bool deviceLost;
-                try { deviceLost = MyDirect3D._newDevice.IsDeviceLost; }
-                catch (SlimDX.Direct3D9.Direct3D9Exception)
-                {
-                    Game._deviceLostFailCount++;
-                    if (Game._deviceLostFailCount == 1)
-                        Logger.Log("Game.Render", "Device is not available, pausing render");
-                    return;
-                }
-                Game._deviceLostFailCount = 0;
-
-                if (deviceLost)
-                {
-                    if (!MyDirect3D.EnsureDeviceReady())
-                        return;
-                }
-
                 try
                 {
                     MyDirect3D._newDevice.BeginScene();
-                    MyDirect3D.ResetViewports(игроки.Length);
-                    MyDirect3D.SetViewport(-1);
-                    MyDirect3D.device.Clear(ClearFlags.ZBuffer | ClearFlags.Target, 0, 1f, 0);
                 }
                 catch (SlimDX.Direct3D9.Direct3D9Exception ex)
                 {
@@ -1877,8 +1623,27 @@ namespace Trancity
                     return;
                 }
 
-                if (!активна) { menu.Draw(); MyFeatures.MakeScreenshot(request: false); MyDirect3D._newDevice.EndScene(); return; }
             }
+
+            try
+            {
+                if (!MainForm.in_editor)
+                {
+                    MyDirect3D.ResetViewports(игроки.Length);
+                    MyDirect3D.SetViewport(-1);
+                    MyDirect3D.device.Clear(ClearFlags.ZBuffer | ClearFlags.Target, 0, 1f, 0);
+                    if (!активна) { menu.Draw(); MyFeatures.MakeScreenshot(request: false); return; }
+                }
+                DrawFrame();
+            }
+            finally
+            {
+                MyDirect3D._newDevice.EndScene();
+            }
+        }
+
+        private void DrawFrame()
+        {
             for (int i = 0; i < игроки.Length; i++)
 			{
 				MyDirect3D.SetViewport(i);
@@ -1931,13 +1696,65 @@ namespace Trancity
                     MyDirect3D.device.SetRenderState(RenderState.FogEnable, true);  // ★ Включаем обратно
                 }
 
+                // В редакторе дороги и объекты собираются в общие очереди материалов.
+                if (MainForm.in_editor) мир.RenderMeshesA();
                 мир.RenderMeshes();
+                RenderEditorContacts?.Invoke();
                 RenderRemoteTransports();
-                MeshObject.RenderList();
-                MyDirect3D.Alpha = true;
-				мир.RenderMeshesA();
-				MeshObject.RenderListA();
+                if (MainForm.in_editor)
+                {
+                    // Прозрачные пиксели разметки и декора не должны записывать глубину.
+                    var device = MyDirect3D.device;
+                    int testEnabled = device.GetRenderState<int>(RenderState.AlphaTestEnable);
+                    int func = device.GetRenderState<int>(RenderState.AlphaFunc);
+                    int reference = device.GetRenderState<int>(RenderState.AlphaRef);
+                    try
+                    {
+                        MyDirect3D.Alpha = true;
+                        device.SetRenderState(RenderState.AlphaTestEnable, true);
+                        device.SetRenderState(RenderState.AlphaFunc, Compare.Greater);
+                        device.SetRenderState(RenderState.AlphaRef, 0);
+                        MeshObject.RenderList();
+                        MeshObject.RenderListA();
+                    }
+                    finally
+                    {
+                        device.SetRenderState(RenderState.AlphaTestEnable, testEnabled);
+                        device.SetRenderState(RenderState.AlphaFunc, func);
+                        device.SetRenderState(RenderState.AlphaRef, reference);
+                        MyDirect3D.Alpha = false;
+                    }
+                }
+                else
+                {
+                    MeshObject.RenderList();
+                    MyDirect3D.Alpha = true;
+                    мир.RenderMeshesA();
+                    MeshObject.RenderListA();
+                }
+
 				MyDirect3D.Alpha = false;
+            if (MainForm.in_editor && EditorLight != null && EditorLight.EditorSelected)
+            {
+                var gpu = MyDirect3D.device;
+                int test = gpu.GetRenderState<int>(RenderState.ZFunc);
+                int write = gpu.GetRenderState<int>(RenderState.ZWriteEnable);
+                try
+                {
+                    gpu.SetRenderState(RenderState.ZFunc, Compare.Greater);
+                    gpu.SetRenderState(RenderState.ZWriteEnable, false);
+                    EditorLight.EditorOverlay = true;
+                    EditorLight.Render();
+                    MeshObject.RenderList();
+                }
+                finally
+                {
+                    EditorLight.EditorOverlay = false;
+                    gpu.SetRenderState(RenderState.ZWriteEnable, write);
+                    gpu.SetRenderState(RenderState.ZFunc, test);
+                }
+            }
+            if (MainForm.in_editor) RenderWirePreview?.Invoke();
 
 
                 // ★ ОПТИМИЗАЦИЯ HUD: обновляем текст 10 раз в секунду, а рисуем каждый кадр
@@ -1963,16 +1780,16 @@ namespace Trancity
                                 var р = (Система_управления.РКСУ_Трамвай)трамвай.система_управления;
                                 switch (р.позиция_контроллера)
                                 {
-                                    case -5: ctrl = "ТР"; break;
-                                    case -4: ctrl = "Т4"; break;
-                                    case -3: ctrl = "Т3"; break;
-                                    case -2: ctrl = "Т2"; break;
-                                    case -1: ctrl = "Т1"; break;
+                                    case -5: ctrl = Localization.Hud("HudBrakeEmergency", "ТР", "EB"); break;
+                                    case -4: ctrl = Localization.Hud("HudBrakeStep", "Т", "B") + "4"; break;
+                                    case -3: ctrl = Localization.Hud("HudBrakeStep", "Т", "B") + "3"; break;
+                                    case -2: ctrl = Localization.Hud("HudBrakeStep", "Т", "B") + "2"; break;
+                                    case -1: ctrl = Localization.Hud("HudBrakeStep", "Т", "B") + "1"; break;
                                     case 0: ctrl = "0"; break;
-                                    case 1: ctrl = "М"; break;
-                                    case 2: ctrl = "Х1"; break;
-                                    case 3: ctrl = "Х2"; break;
-                                    case 4: ctrl = "Х3"; break;
+                                    case 1: ctrl = Localization.Hud("HudShunt", "М", "M"); break;
+                                    case 2: ctrl = Localization.Hud("HudPowerStep", "Х", "P") + "1"; break;
+                                    case 3: ctrl = Localization.Hud("HudPowerStep", "Х", "P") + "2"; break;
+                                    case 4: ctrl = Localization.Hud("HudPowerStep", "Х", "P") + "3"; break;
                                 }
                                 ctrl += "\n" + Localization.current_.reverse + ": " + (р.позиция_реверсора == 1 ? Localization.current_.forward : р.позиция_реверсора == -1 ? Localization.current_.back : "0");
                             }
@@ -2000,7 +1817,7 @@ namespace Trancity
                                             if (jAng > 0.35) text7 = Localization.current_.nr_left;
                                             else if (jAng < -0.35) text7 = Localization.current_.nr_right;
                                             route += "\n" + Localization.current_.nr + ": " + text7
-                                                   + " (" + jDist.ToString("0") + " м)";
+                                                   + " (" + jDist.ToString("0") + " " + Localization.Hud("HudMeters", "м", "m") + ")";
                                         }
                                     }
                                 }
@@ -2012,7 +1829,7 @@ namespace Trancity
                         {
                             var троллейбус = (Троллейбус)transport;
                             string info = "-";
-                            string title = "неизвестно чем";
+                            string title = Localization.Hud("HudUnknown", "неизвестный транспорт", "unknown vehicle");
                             if (троллейбус.система_управления is Система_управления.РКСУ_Троллейбус)
                             {
                                 title = Localization.current_.trol_control;
@@ -2020,13 +1837,13 @@ namespace Trancity
                                 info = "\n" + Localization.current_.ctrl_pos + ": ";
                                 switch (р.позиция_контроллера)
                                 {
-                                    case -2: info += "Т2"; break;
-                                    case -1: info += "Т1"; break;
+                                    case -2: info += Localization.Hud("HudBrakeStep", "Т", "B") + "2"; break;
+                                    case -1: info += Localization.Hud("HudBrakeStep", "Т", "B") + "1"; break;
                                     case 0: info += "0"; break;
-                                    case 1: info += "М"; break;
-                                    case 2: info += "Х1"; break;
-                                    case 3: info += "Х2"; break;
-                                    case 4: info += "Х3"; break;
+                                    case 1: info += Localization.Hud("HudShunt", "М", "M"); break;
+                                    case 2: info += Localization.Hud("HudPowerStep", "Х", "P") + "1"; break;
+                                    case 3: info += Localization.Hud("HudPowerStep", "Х", "P") + "2"; break;
+                                    case 4: info += Localization.Hud("HudPowerStep", "Х", "P") + "3"; break;
                                 }
                                 info += "\n" + Localization.current_.air_brake + ": " + (р.пневматический_тормоз * 100.0).ToString("0") + "%";
                                 info += "\n" + Localization.current_.reverse + ": " + (р.позиция_реверсора == 1 ? Localization.current_.forward : р.позиция_реверсора == -1 ? Localization.current_.back : "0");
@@ -2067,7 +1884,7 @@ namespace Trancity
                                             if (jAng > 0.35) text13 = Localization.current_.nr_left;
                                             else if (jAng < -0.35) text13 = Localization.current_.nr_right;
                                             route += "\n" + Localization.current_.nr + ": " + text13
-                                                   + " (" + jDist.ToString("0") + " м)";
+                                                   + " (" + jDist.ToString("0") + " " + Localization.Hud("HudMeters", "м", "m") + ")";
                                         }
                                     }
                                 }
@@ -2080,95 +1897,69 @@ namespace Trancity
                         if (MainForm.debug)
                         {
                             // 1. Информация о сигнале светофора на следующем сплайне
-                            string sigText = "None";
-                            if (transport.рейс != null && transport.рейс_index + 1 < transport.рейс.pathes.Length)
+                            string sigText = Localization.Hud("HudNone", "Нет", "None");
+                            Road[] path = transport.рейс?.pathes;
+                            int currentIndex = transport.рейс_index;
+                            if (path != null && currentIndex >= -1 && currentIndex < path.Length - 1)
                             {
-                                Road nextRoad = transport.рейс.pathes[transport.рейс_index + 1];
+                                Road nextRoad = path[currentIndex + 1];
                                 if (nextRoad != null)
                                 {
-                                    string type = nextRoad is Рельс ? "Rail" : "Road";
-                                    string shape = nextRoad.кривая ? "Curve" : "Straight";
-                                    string state = "None";
+                                    string type = nextRoad is Рельс ? Localization.Hud("HudRail", "рельсы", "rail") : Localization.Hud("HudRoad", "дорога", "road");
+                                    string shape = nextRoad.кривая ? Localization.Hud("HudCurve", "кривая", "curve") : Localization.Hud("HudStraight", "прямая", "straight");
+                                    string state = Localization.Hud("HudNone", "Нет", "None");
 
                                     foreach (var obj in nextRoad.objects)
                                     {
-                                        if (obj is Светофорный_сигнал ss) { state = ss.сигнал.ToString(); break; }
-                                        if (obj is Visual_Signal vs && vs.система != null) { state = vs.система.сигнал.ToString(); break; }
+                                        if (obj is Светофорный_сигнал ss) { state = SignalText(ss.сигнал); break; }
+                                        if (obj is Visual_Signal vs && vs.система != null) { state = SignalText(vs.система.сигнал); break; }
                                     }
-                                    sigText = state + " on " + shape + " " + type;
+                                    sigText = string.Format(Localization.Hud("HudSignalInfo", "{0} ({2}, {1})", "{0} on {1} {2}"), state, shape, type);
                                 }
                             }
 
                             // 2. Состояние дверей
-                            string doors = transport.двери_открыты ? "Open" : (transport.двери_закрыты ? "Closed" : "Moving");
+                            string doors = transport.двери_открыты ? Localization.Hud("HudOpen", "Открыты", "Open") : (transport.двери_закрыты ? Localization.Hud("HudClosed", "Закрыты", "Closed") : Localization.Hud("HudMoving", "В движении", "Moving"));
 
                             // 3. Сигнал поворота
-                            string turn = "None";
-                            if (transport.аварийная_сигнализация) turn = "Hazard";
-                            else if (transport.указатель_поворота == -1) turn = "Left";
-                            else if (transport.указатель_поворота == 1) turn = "Right";
+                            string turn = Localization.Hud("HudNone", "Нет", "None");
+                            if (transport.аварийная_сигнализация) turn = Localization.Hud("HudHazard", "Аварийка", "Hazard");
+                            else if (transport.указатель_поворота == -1) turn = Localization.Hud("HudLeft", "Налево", "Left");
+                            else if (transport.указатель_поворота == 1) turn = Localization.Hud("HudRight", "Направо", "Right");
 
                             // 4. Отклонение от центра (только для дорог)
                             string offsetText = "";
                             var pos = transport.текущее_положение;
                             if (pos.Дорога != null && !(pos.Дорога is Рельс))
                             {
-                                offsetText = "\nOffset: " + pos.отклонение.ToString("#0.00") + "m";
+                                offsetText = "\n" + Localization.Hud("HudOffset", "Смещение: ", "Offset: ") + pos.отклонение.ToString("#0.00") + Localization.Hud("HudMeters", "м", "m");
                             }
 
-                            // ★ 5. ИНФОРМАЦИЯ О СТРЕЛКЕ (ТОЛЬКО ДЛЯ ТРАМВАЯ)
-                            string switchText = "None";
-                            if (transport is Трамвай tram && tram.передняя_ось != null && tram.передняя_ось.текущий_рельс != null)
-                            {
-                                var r0 = tram.передняя_ось.текущий_рельс;
-                                double acc = r0.Длина - tram.передняя_ось.пройденное_расстояние_по_рельсу;
-                                var r = r0;
-                                int hops = 0;
-                                while (r != null && hops < 5)
-                                {
-                                    int n = (r.следующие_рельсы != null) ? r.следующие_рельсы.Length : 0;
-                                    if (n > 1)
-                                    {
-                                        switchText = (hops == 0 ? "here" : "+" + acc.ToString("0") + "m")
-                                                   + " n=" + n + " cur=" + r.следующий_рельс;
-                                        break;
-                                    }
-                                    if (n == 0) { switchText = "dead-end +" + acc.ToString("0") + "m"; break; }
-                                    int ix = r.следующий_рельс;
-                                    if (ix < 0 || ix >= n) ix = 0;
-                                    r = r.следующие_рельсы[ix];
-                                    if (r == null) break;
-                                    acc += r.Длина;
-                                    hops++;
-                                }
-                                if (tram.рейс != null && tram.рейс.pathes != null)
-                                {
-                                    bool onRoute = false;
-                                    for (int h = 0; h < tram.рейс.pathes.Length; h++)
-                                        if (tram.рейс.pathes[h] == r0) { onRoute = true; break; }
-                                    if (!onRoute) switchText += "  OFF-ROUTE";
-                                }
-                            }
+                            string switchText = transport is Трамвай tram
+                                ? SwitchInfo(tram, игроки[i].bindingIndex)
+                                : Localization.Hud("HudNone", "Нет", "None");
 
                             // ★ 6. Получаем текущую позицию контроллера
-                            string ctrlPos = "None";
+                            string ctrlPos = Localization.Hud("HudNone", "Нет", "None");
                             if (transport.система_управления is Система_управления.РКСУ_Трамвай rksu) ctrlPos = rksu.позиция_контроллера.ToString();
                             else if (transport.система_управления is Система_управления.РКСУ_Троллейбус rksuT) ctrlPos = rksuT.позиция_контроллера.ToString();
                             else if (transport.система_управления is Система_управления.КП_Авто kp) ctrlPos = kp.режим.ToString();
 
-                            _hudTransportDebugText = "\nCS: " + ((transport.currentStop != null) ? transport.currentStop.название : "") +
-                                                     "\nNS: " + ((transport.nextStop != null) ? transport.nextStop.название : "") +
-                                                     "\nSI: " + transport.stopIndex +
+                            _hudTransportDebugText = "\n" + Localization.Hud("HudCurrent", "Остановка: ", "Current stop: ") + transport.DebugStopName(false) +
+                                                     "\n" + Localization.Hud("HudNext", "Следующая: ", "Next stop: ") + transport.DebugStopName(true) +
+                                                     "\n" + Localization.Hud("HudStopIndex", "Индекс: ", "Stop index: ") + transport.stopIndex +
                                                      "\n\nX: " + transport.Координаты3D.x.ToString("#0.0") +
                                                      "\nY: " + transport.Координаты3D.y.ToString("#0.0") +
                                                      "\nZ: " + transport.Координаты3D.z.ToString("#0.0") +
                                                      "\nrY: " + (transport.direction * 180.0 / Math.PI).ToString("#0.0") +
                                                      "\nrZ: " + (transport.НаправлениеY * 180.0 / Math.PI).ToString("#0.0") +
-                                                     "\n\nSig: " + sigText +
-                                                     "\nDoors: " + doors +
-                                                     "\nTurn: " + turn +
-                                                     "\nSwitch: " + switchText +
-                                                     "\nCtrl: " + ctrlPos +
+                                                     "\n\n" + Localization.Hud("HudSignal", "Сигнал: ", "Signal: ") + sigText +
+                                                     "\n" + Localization.Hud("HudDoors", "Двери: ", "Doors: ") + doors +
+                                                     "\n" + Localization.Hud("HudTurn", "Поворот: ", "Turn: ") + turn +
+                                                     "\n" + Localization.Hud("HudSwitch", "Стрелка: ", "Switch: ") + switchText +
+                                                     "\n" + SwitchKey(игроки[i].bindingIndex, "ReturnToRoad") +
+                                                     Localization.Hud("HudReturnToRoad", " — вернуть на дорогу или рельсы и остановить", " — return to road or rails and stop") +
+                                                     "\n" + Localization.Hud("HudController", "Позиция: ", "Controller: ") + ctrlPos +
                                                      offsetText;
                         }
                         else
@@ -2220,14 +2011,14 @@ namespace Trancity
                 {
                     if (updateHud)
                     {
-                        string role = MainForm.Net.Role == NetRole.Host ? "HOST" : "CLIENT";
+                        string role = MainForm.Net.Role == NetRole.Host ? Localization.Hud("HudHost", "ХОСТ", "HOST") : Localization.Hud("HudClient", "КЛИЕНТ", "CLIENT");
                         string status;
                         if (MainForm.Net.Connected)
-                            status = role + " #" + MainForm.Net.MyPlayerId + " | Игроков: " + (1 + _remotePlayers.Count);
+                            status = role + " #" + MainForm.Net.MyPlayerId + " | " + Localization.Hud("HudPlayers", "Игроков: ", "Players: ") + (1 + _remotePlayers.Count);
                         else if (MainForm.Net.Role == NetRole.Host)
-                            status = role + " #" + MainForm.Net.MyPlayerId + " | ожидание игроков";
+                            status = role + " #" + MainForm.Net.MyPlayerId + " | " + Localization.Hud("HudWaiting", "Ожидание игроков", "Waiting for players");
                         else
-                            status = role + " | Соединение…";
+                            status = role + " | " + Localization.Hud("HudConnecting", "Соединение…", "Connecting…");
 
                         if (_remotePlayers.Count > 0)
                         {
@@ -2239,8 +2030,8 @@ namespace Trancity
                                 double dy = v.Position.y - игроки[i].cameraPosition.y;
                                 double dz = v.Position.z - игроки[i].cameraPosition.z;
                                 double dist = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-                                string kind = v.HasTransport ? "(в транспорте)" : "(камера)";
-                                status += "  • " + v.Name + " " + kind + " " + dist.ToString("0") + "м\n";
+                                string kind = v.HasTransport ? Localization.Hud("HudInVehicle", "(в транспорте)", "(in vehicle)") : Localization.Hud("HudCamera", "(камера)", "(camera)");
+                                status += "  • " + v.Name + " " + kind + " " + dist.ToString("0") + Localization.Hud("HudMeters", "м", "m") + "\n";
                             }
                         }
                         _hudNetText = status;
@@ -2258,7 +2049,6 @@ namespace Trancity
                 }
             }
 			MyFeatures.MakeScreenshot(request: false);
-            MyDirect3D._newDevice.EndScene();
 		}
 
        
@@ -2347,7 +2137,82 @@ namespace Trancity
             _useSmallFont = (w < 1280 || h < 720);
         }
 
-        private void Привязывать(Игрок игрок)
+        private static bool ClipAxis(double origin, double ray, double min, double max, ref double near, ref double far)
+        {
+            if (Math.Abs(ray) < 1e-8) return origin >= min && origin <= max;
+            double a = (min - origin) / ray, b = (max - origin) / ray;
+            near = Math.Max(near, Math.Min(a, b));
+            far = Math.Min(far, Math.Max(a, b));
+            return near <= far;
+        }
+
+        // Луч через центр экрана проверяем отдельно для каждого кузова состава.
+        internal static Transport PickTransport(World world, Double3DPoint origin, Double3DPoint ray, bool preferCenter = false)
+        {
+            Transport hit = null, nearest = null;
+            double best = 200, closest = 200;
+            double bestOffset = double.PositiveInfinity;
+            foreach (Transport item in world.транспорты)
+            {
+                double distance = (item.position - origin.XZPoint).Modulus;
+                if (!(distance < 200)) continue;
+                if (distance < closest) { nearest = item; closest = distance; }
+                var tram = item as Трамвай.ОбычныйТрамвай;
+                var bus = item as Троллейбус.ОбычныйТроллейбус;
+                int tails = tram?.хвосты?.Length ?? bus?.хвосты?.Length ?? 0;
+                for (int i = 0; i <= tails; i++)
+                {
+                    var center = item.Координаты3D;
+                    double angle = item.direction;
+                    if (i > 0 && tram != null)
+                    {
+                        var part = tram.Найти_часть(i);
+                        center = part.Координаты3D;
+                        angle = part.direction;
+                    }
+                    else if (i > 0 && bus != null)
+                    {
+                        var part = bus.Найти_часть(i);
+                        center = part.координаты;
+                        angle = part.направление.x;
+                    }
+                    double minX = -Math.Abs(item.length1), maxX = item.length0;
+                    var points = i == 0 ? item.модель?.занятыеПоложения : item.модель?.занятыеПоложенияХвостов?[i - 1];
+                    if (points != null && points.Length > 0)
+                    {
+                        minX = maxX = points[0].x;
+                        foreach (var point in points)
+                        {
+                            minX = Math.Min(minX, point.x);
+                            maxX = Math.Max(maxX, point.x);
+                        }
+                    }
+                    var delta = origin - center;
+                    double c = Math.Cos(angle), s = Math.Sin(angle);
+                    double near = 0, far = 200;
+                    if (!ClipAxis(delta.y, ray.y, 0, 3.2, ref near, ref far) ||
+                        !ClipAxis(delta.x*c + delta.z*s, ray.x*c + ray.z*s, minX, maxX, ref near, ref far) ||
+                        !ClipAxis(delta.z*c - delta.x*s, ray.z*c - ray.x*s, -item.width, item.width, ref near, ref far)) continue;
+                    if (near <= 0) continue;
+                    // При одинаковой глубине или с Shift выбираем секцию,
+                    // центр которой ближе к лучу, даже за соседним кузовом.
+                    delta.y -= 1.5;
+                    double along = delta.x * ray.x + delta.y * ray.y + delta.z * ray.z;
+                    double offset = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z - along * along;
+                    if (preferCenter || Math.Abs(near - best) < 0.01)
+                    {
+                        if (offset >= bestOffset) continue;
+                    }
+                    else if (near >= best) continue;
+                    bestOffset = offset;
+                    best = near;
+                    hit = item;
+                }
+            }
+            return hit ?? nearest;
+        }
+
+        private void Привязывать(Игрок игрок, bool preferCenter)
         {
             if (игрок.объектПривязки != null)
             {
@@ -2355,33 +2220,16 @@ namespace Trancity
                 return;
             }
 
-            double num = 200.0;
-            IVector объектПривязки = null;
-            IControlledObject controlledObject = null;
-
-            // ★ Используем сетку транспорта
-            DoublePoint cp = игрок.cameraPosition.XZPoint;
-            long centerKey = мир.GetGridKey(cp.x, cp.y); // Сделайте GetGridKey публичным в World
-            long cx = centerKey >> 32;
-            long cy = (int)(centerKey & 0xFFFFFFFF);
-
-            for (long dx = -1; dx <= 1; dx++)
+            var origin = игрок.cameraPosition;
+            var ray = new Double3DPoint(игрок.cameraRotation);
+            if (MyDirect3D.вид_сверху)
             {
-                for (long dy = -1; dy <= 1; dy++)
-                {
-                    long k = (cx + dx << 32) | (uint)(cy + dy);
-                    if (мир._transportGrid.TryGetValue(k, out List<Transport> cellTransport)) // Сделайте _transportGrid публичным или добавьте метод
-                    {
-                        foreach (Transport item in cellTransport)
-                        {
-                            double modulus = (item.position - cp).Modulus;
-                            if (modulus < num) { num = modulus; объектПривязки = item; controlledObject = item; }
-                        }
-                    }
-                }
+                origin.y = 50;
+                ray = new Double3DPoint(0, -1, 0);
+                preferCenter = true;
             }
-
-            игрок.объектПривязки = объектПривязки;
+            var controlledObject = PickTransport(мир, origin, ray, preferCenter);
+            игрок.объектПривязки = controlledObject;
             if (игрок.управляемыйОбъект != null && игрок.управляемыйОбъект != controlledObject)
                 игрок.управляемыйОбъект.управление = Управление.Автоматическое;
             игрок.управляемыйОбъект = controlledObject;

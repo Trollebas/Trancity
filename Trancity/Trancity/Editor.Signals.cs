@@ -27,7 +27,8 @@ namespace Trancity
 
 		private void Signals_Bound_UpDown_ValueChanged(object sender, EventArgs e)
 		{
-			выбранная_сигнальная_система.граница_переключения = (int)Signals_Bound_UpDown.Value;
+			if (Signals_Box.SelectedIndex < 0 || выбранная_сигнальная_система.граница_переключения == (int)Signals_Bound_UpDown.Value) return;
+            выбранная_сигнальная_система.граница_переключения = (int)Signals_Bound_UpDown.Value;
 			modified = true;
 		}
 
@@ -69,7 +70,10 @@ namespace Trancity
 		private void Signals_Element_Box_SelectedIndexChanged(object sender, EventArgs e)
 		{
 			bool flag = Signals_Element_Box.SelectedIndex >= 0 && Signals_Box.SelectedIndex >= 0;
-			Signals_Element_Remove_Button.Enabled = flag;
+			ОбновитьРаскрашенныеСплайны();
+            changeSignal.Enabled = flag && Signals_Element_Box.SelectedIndex < выбранная_сигнальная_система.vsignals.Count;
+            if (changeSignal.Enabled) SelectModel(Signals_Model_Box, выбранная_сигнальная_система.vsignals[Signals_Element_Box.SelectedIndex].model);
+            Signals_Element_Remove_Button.Enabled = flag;
 			Signals_Element_Minus_Box.Enabled = flag;
 			if (flag && Signals_Element_Box.SelectedIndex >= выбранная_сигнальная_система.vsignals.Count)
 			{
@@ -107,10 +111,19 @@ namespace Trancity
 		private void Signals_Element_Minus_Box_CheckedChanged(object sender, EventArgs e)
 		{
 			int selectedIndex = Signals_Element_Box.SelectedIndex;
-			if (selectedIndex >= 0)
-			{
-				выбранная_сигнальная_система.элементы[selectedIndex - выбранная_сигнальная_система.vsignals.Count].минус = Signals_Element_Minus_Box.Checked;
-				modified = true;
+			if (selectedIndex >= 0 && Signals_Box.SelectedIndex >= 0)
+            {
+                var system = выбранная_сигнальная_система;
+                int index = selectedIndex - system.vsignals.Count;
+                if (index < 0 || index >= system.элементы.Count) return;
+                var contact = system.элементы[index];
+                if (contact.минус == Signals_Element_Minus_Box.Checked) return;
+                contact.минус = Signals_Element_Minus_Box.Checked;
+                // WinForms 2.0 может оставить прежний текст в закрытом списке.
+                Signals_Element_Box.SelectedIndex = -1;
+                Signals_Element_Box.Items[selectedIndex] = ContactCaption(index, contact.минус);
+                Signals_Element_Box.SelectedIndex = selectedIndex;
+                modified = true;
 			}
 		}
 
@@ -138,11 +151,11 @@ namespace Trancity
 			{
 				if (selectedIndex < выбранная_сигнальная_система.vsignals.Count)
 				{
-					игрок.cameraPosition.XZPoint = выбранная_сигнальная_система.vsignals[selectedIndex].road.НайтиКоординаты(выбранная_сигнальная_система.vsignals[selectedIndex].положение.расстояние, 0.0);
+					CenterOn(выбранная_сигнальная_система.vsignals[selectedIndex].положение.Координаты.XZPoint);
 				}
 				else
 				{
-					игрок.cameraPosition.XZPoint = выбранная_сигнальная_система.элементы[selectedIndex - выбранная_сигнальная_система.vsignals.Count].дорога.НайтиКоординаты(выбранная_сигнальная_система.элементы[selectedIndex - выбранная_сигнальная_система.vsignals.Count].расстояние, 0.0);
+					CenterOn(выбранная_сигнальная_система.элементы[selectedIndex - выбранная_сигнальная_система.vsignals.Count].дорога.НайтиКоординаты(выбранная_сигнальная_система.элементы[selectedIndex - выбранная_сигнальная_система.vsignals.Count].расстояние, 0.0));
 				}
 			}
 		}

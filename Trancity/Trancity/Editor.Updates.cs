@@ -16,7 +16,7 @@ namespace Trancity
 				for (int i = 0; i < наряд.рейсы.Length; i++)
 				{
 					int num = i + 1;
-					Narad_Runs_Box.Items.Add("Рейс " + num);
+					Narad_Runs_Box.Items.Add(Localization.Ui("TripPrefix", "Рейс ", "Trip ") + num);
 				}
 			}
 			Narad_Runs_Box_SelectedIndexChanged(null, new EventArgs());
@@ -40,14 +40,14 @@ namespace Trancity
             Signals_Box.Items.Clear();
             if (мир != null && мир.сигнальныеСистемы != null)
             {
-                for (int j = 1; j < мир.сигнальныеСистемы.Length + 1; j++) Signals_Box.Items.Add("Система " + j);
+                for (int j = 1; j < мир.сигнальныеСистемы.Length + 1; j++) Signals_Box.Items.Add(Localization.Ui("System", "Система ", "System ") + j);
             }
             Signals_Box_SelectedIndexChanged(null, new EventArgs());
 
             Svetofor_Box.Items.Clear();
             if (мир != null && мир.светофорныеСистемы != null)
             {
-                for (int k = 1; k < мир.светофорныеСистемы.Length + 1; k++) Svetofor_Box.Items.Add("Система " + k);
+                for (int k = 1; k < мир.светофорныеСистемы.Length + 1; k++) Svetofor_Box.Items.Add(Localization.Ui("System", "Система ", "System ") + k);
             }
             Svetofor_Box_SelectedIndexChanged(null, new EventArgs());
 
@@ -56,6 +56,7 @@ namespace Trancity
             LoadModelList(Svetofor_Model_Box, index: 2, "Svetofors");
             LoadModelList(Signals_Model_Box, index: 3, "Signals");
 
+            if (Stops_Box.SelectedIndex >= 0) SelectModel(Stops_Model_Box, мир.остановки[Stops_Box.SelectedIndex].model);
             Stops_Add_Button.Enabled = Stops_Model_Box.Items.Count > 0;
             Signals_Element_AddSignal_Button.Enabled = Signals_Box.SelectedIndex >= 0 && Signals_Model_Box.Items.Count > 0;
             Svetofor_Svetofor_Add_Button.Enabled = Svetofor_Box.SelectedIndex >= 0 && Svetofor_Model_Box.Items.Count > 0;
@@ -128,47 +129,147 @@ namespace Trancity
             }
         }
 
-        private void UpdateObjectsList()
+        private static string InstanceModelCaption(MeshObject item, string name)
         {
-            Objects_Instance_Box.Items.Clear();
-            if (мир == null || мир.объекты == null) return;
-            for (int i = 0; i < мир.объекты.Count; i++)
+            if (string.IsNullOrEmpty(name)) return "???";
+            return item.HasEditorMesh ? name : "??? " + name;
+        }
+
+        private string ObjectCaption(int i)
+        {
+            return Localization.Ui("Object", "Obj", "Obj") + " " + (i + 1) + ", " + InstanceModelCaption(мир.объекты[i], мир.объекты[i].filename);
+        }
+
+        private MapGrid objectGrid;
+
+        private List<int> ObjectsNear(DoublePoint cursor)
+        {
+            if (objectGrid == null)
             {
-                if (мир.объекты[i] != null)
-                    Objects_Instance_Box.Items.Add("Obj " + (i + 1) + ", " + ((мир.объекты[i].model != null) ? мир.объекты[i].model.name : "???"));
+                var grid = new MapGrid(32);
+                for (int i = 0; i < мир.объекты.Count; i++)
+                {
+                    var item = мир.объекты[i];
+                    if (item == null) continue;
+                    grid.Add(i, item.position, 4);
+                    var sphere = item.bounding_sphere;
+                    if (sphere != null) grid.Add(i, sphere.position.XZPoint, Math.Max(4, sphere.radius));
+                }
+                objectGrid = grid;
             }
-            if (Objects_Instance_Box.Items.Count > 0) Objects_Instance_Box.SelectedIndex = 0;
+            var hits = new List<int>();
+            objectGrid.Collect(hits, cursor, 0);
+            MapGrid.Unique(hits);
+            return hits;
+        }
+
+        private void UpdateObjectsList(int start = 0)
+        {
+            objectGrid = null;
+            var box = Objects_Instance_Box;
+            box.BeginUpdate();
+            try
+            {
+                if (мир == null || мир.объекты == null) { box.Items.Clear(); return; }
+                int count = мир.объекты.Count;
+                if (start < 0 || start > box.Items.Count || start > count) start = 0;
+                if (start == 0) box.Items.Clear();
+                while (box.Items.Count > count) box.Items.RemoveAt(box.Items.Count - 1);
+                for (int i = start; i < count; i++)
+                {
+                    string caption = мир.объекты[i] == null ? "???" : ObjectCaption(i);
+                    if (i == box.Items.Count) box.Items.Add(caption);
+                    else if (!caption.Equals(box.Items[i])) box.Items[i] = caption;
+                }
+                if (count > 0) box.SelectedIndex = 0;
+            }
+            finally { box.EndUpdate(); }
             Check_All_Objects_Boxes();
+        }
+
+        private static string SplineCaption(Road item, int number)
+        {
+            string prefix = item is Рельс ? Localization.Ui("Rail", "Рельс ", "Rail ") : Localization.Ui("Road", "Дорога ", "Road ");
+            return prefix + number + ", " + InstanceModelCaption(item, item.name);
+        }
+
+        // Rails precede roads in the combo even when appended last in the world.
+        private void UpdateSplineTail(Road[] changed, bool append)
+        {
+            var box = Splines_Instance_Box;
+            int railCount = мир.Рельсы.Length;
+            int roadCount = мир.Дороги.Length;
+            if (box.Items.Count != railCount + roadCount + (append ? -changed.Length : changed.Length))
+            {
+                UpdateSplinesList();
+                return;
+            }
+            int railsChanged = 0;
+            foreach (var item in changed) if (item is Рельс) railsChanged++;
+            int roadsChanged = changed.Length - railsChanged;
+            box.BeginUpdate();
+            try
+            {
+                if (append)
+                {
+                    for (int i = railCount - railsChanged; i < railCount; i++)
+                        box.Items.Insert(i, SplineCaption(мир.Рельсы[i], i + 1));
+                    for (int i = roadCount - roadsChanged; i < roadCount; i++)
+                        box.Items.Add(SplineCaption(мир.Дороги[i], i + 1));
+                }
+                else
+                {
+                    for (int i = 0; i < roadsChanged; i++) box.Items.RemoveAt(box.Items.Count - 1);
+                    for (int i = 0; i < railsChanged; i++) box.Items.RemoveAt(railCount);
+                }
+                if (box.Items.Count > 0) box.SelectedIndex = 0;
+            }
+            finally { box.EndUpdate(); }
+            Check_All_Splines_Boxes();
         }
 
         private void UpdateSplinesList()
         {
-            Splines_Instance_Box.Items.Clear();
-            if (мир == null) return;
-
-            Рельс[] рельсы = мир.Рельсы;
-            if (рельсы != null)
+            var box = Splines_Instance_Box;
+            box.BeginUpdate();
+            try
             {
-                for (int i = 1; i < рельсы.Length + 1; i++) Splines_Instance_Box.Items.Add("Rail " + i + ", " + (рельсы[i - 1].name ?? ""));
+                if (мир == null) { box.Items.Clear(); return; }
+                var rails = мир.Рельсы;
+                var roads = мир.Дороги;
+                box.Items.Clear();
+                for (int i = 0; i < rails.Length; i++) box.Items.Add(SplineCaption(rails[i], i + 1));
+                for (int i = 0; i < roads.Length; i++) box.Items.Add(SplineCaption(roads[i], i + 1));
+                if (box.Items.Count > 0) box.SelectedIndex = 0;
             }
-
-            Road[] дороги = мир.Дороги;
-            if (дороги != null)
-            {
-                for (int j = 1; j < дороги.Length + 1; j++) Splines_Instance_Box.Items.Add("Road " + j + ", " + (дороги[j - 1].name ?? ""));
-            }
-
-            if (Splines_Instance_Box.Items.Count > 0) Splines_Instance_Box.SelectedIndex = 0;
+            finally { box.EndUpdate(); }
             Check_All_Splines_Boxes();
+        }
+
+        private static string StopCaption(Stop stop)
+        {
+            return stop.название + " (" + InstanceModelCaption(stop, stop.model?.name) + ")";
+        }
+
+        private static string SignalCaption(BaseSignal signal, string fallback, int number)
+        {
+            return (string.IsNullOrEmpty(signal.model?.name) ? fallback : signal.model.name) + " " + number;
+        }
+
+        private static string ContactCaption(int index, bool negative)
+        {
+            return Localization.Ui("Contact", "Контакт ", "Contact ") + (index + 1) + (negative ? " (−)" : " (+)");
         }
 
         private void UpdateStopsList()
         {
             Stops_Box.Items.Clear();
+
             if (мир == null) return;
             if (мир.остановки != null)
             {
-                foreach (Stop item in мир.остановки) Stops_Box.Items.Add(item.название);
+                foreach (Stop item in мир.остановки) Stops_Box.Items.Add(StopCaption(item));
+
             }
             if (Stops_Box.Items.Count > 0) Stops_Box.SelectedIndex = 0;
             else Check_All_Stops_Boxes();
@@ -182,12 +283,12 @@ namespace Trancity
 				for (int i = 0; i < маршрут.trips.Count; i++)
 				{
 					int num = i + 1;
-					if (Route_Runs_Box != null) Route_Runs_Box.Items.Add("Рейс " + num);
+					if (Route_Runs_Box != null) Route_Runs_Box.Items.Add(Localization.Ui("TripPrefix", "Рейс ", "Trip ") + num);
 				}
 				for (int j = 0; j < маршрут.parkTrips.Count; j++)
 				{
 					int num2 = j + 1;
-					if (Route_Runs_Box != null) Route_Runs_Box.Items.Add("Парковый рейс " + num2);
+					if (Route_Runs_Box != null) Route_Runs_Box.Items.Add(Localization.Ui("DepotTripPrefix", "Парковый рейс ", "Depot trip ") + num2);
 				}
 				if (Route_Runs_Box.Items.Count > 0) Route_Runs_Box.SelectedIndex = 0;
 			}
@@ -203,8 +304,8 @@ namespace Trancity
 			Signals_Element_Box.Items.Clear();
 			if (система != null)
 			{
-				for (int i = 0; i < система.vsignals.Count; i++) Signals_Element_Box.Items.Add("Сигнал " + (i + 1));
-				for (int j = 0; j < система.элементы.Count; j++) Signals_Element_Box.Items.Add("Контакт " + (j + 1));
+				for (int i = 0; i < система.vsignals.Count; i++) Signals_Element_Box.Items.Add(SignalCaption(система.vsignals[i], Localization.Ui("Signal", "Сигнал", "Signal"), i + 1));
+				for (int j = 0; j < система.элементы.Count; j++) Signals_Element_Box.Items.Add(ContactCaption(j, система.элементы[j].минус));
 				if (система.элементы.Count > 0) Signals_Element_Box.SelectedIndex = система.vsignals.Count;
 			}
 			Signals_Element_Box_SelectedIndexChanged(null, new EventArgs());
@@ -218,12 +319,12 @@ namespace Trancity
 				for (int i = 0; i < система.светофоры.Count; i++)
 				{
 					int num = i + 1;
-					Svetofor_Element_Box.Items.Add("Светофор " + num);
+					Svetofor_Element_Box.Items.Add(SignalCaption(система.светофоры[i], Localization.Ui("Light", "Светофор", "Traffic light"), num));
 				}
 				for (int j = 0; j < система.светофорные_сигналы.Count; j++)
 				{
 					int num2 = j + 1;
-					Svetofor_Element_Box.Items.Add("Сигнал " + num2);
+					Svetofor_Element_Box.Items.Add(Localization.Ui("SignalNumber", "Сигнал ", "Signal ") + num2);
 				}
 				if (система.светофорные_сигналы.Count > 0) Svetofor_Element_Box.SelectedIndex = система.светофоры.Count;
 			}
@@ -315,19 +416,11 @@ namespace Trancity
         /// подходящие по типу транспорта выбранного маршрута, и синхронизирует
         /// выбранный_наряд.парк с тем, что реально показано в combo.
         /// </summary>
-        private void RebuildNaradParkList()
+        private void RebuildNaradParkList(bool changeType = false)
         {
             if (Narad_Park_Box == null || мир == null || мир.парки == null) return;
 
             Парк currentPark = (выбранный_наряд != null) ? выбранный_наряд.парк : null;
-            if (Narad_Park_Box.SelectedIndex >= 0
-                && Narad_Park_Box.SelectedIndex < _naradParkIndices.Count)
-            {
-                int realIdx = _naradParkIndices[Narad_Park_Box.SelectedIndex];
-                if (realIdx >= 0 && realIdx < мир.парки.Length)
-                    currentPark = мир.парки[realIdx];
-            }
-
             // ★ Безопасно: если Route_Box пуст или индекс вне массива, tt = 0.
             int tt = 0;
             int rIdx = Route_Box != null ? Route_Box.SelectedIndex : -1;
@@ -359,10 +452,10 @@ namespace Trancity
 
                 int currentReal = мир.Найти_индекс(currentPark);
                 int newIndex = _naradParkIndices.IndexOf(currentReal);
-                if (newIndex < 0 && _naradParkIndices.Count > 0) newIndex = 0;
+                if (changeType && newIndex < 0 && _naradParkIndices.Count > 0) newIndex = 0;
                 Narad_Park_Box.SelectedIndex = newIndex;
 
-                if (выбранный_наряд != null && newIndex >= 0)
+                if (changeType && Narad_Box.SelectedIndex >= 0 && newIndex >= 0)
                     выбранный_наряд.парк = мир.парки[_naradParkIndices[newIndex]];
             }
             finally
@@ -371,18 +464,33 @@ namespace Trancity
             }
         }
 
+        private BaseSignal selectedSignal;
+
+        private void UpdateSignalHighlight()
+        {
+            if (selectedSignal != null) selectedSignal.EditorSelected = false;
+            selectedSignal = null;
+            int i = Signals_Element_Box.SelectedIndex;
+            int j = Svetofor_Element_Box.SelectedIndex;
+            if (Signals_Button.Pushed && Signals_Box.SelectedIndex >= 0 && i >= 0 && i < выбранная_сигнальная_система.vsignals.Count)
+                selectedSignal = выбранная_сигнальная_система.vsignals[i];
+            else if (Svetofor_Button.Pushed && Svetofor_Box.SelectedIndex >= 0 && j >= 0 && j < выбранная_светофорная_система.светофоры.Count)
+                selectedSignal = выбранная_светофорная_система.светофоры[j];
+            if (selectedSignal != null) selectedSignal.EditorSelected = true;
+        }
+
         private void ОбновитьРаскрашенныеСплайны()
 		{
-            //if (раскрашены_рельсы)
-            //{
-            //	Road[] всеДороги = мир.ВсеДороги;
-            //	for (int i = 0; i < всеДороги.Length; i++) всеДороги[i].Color = 0;
-            //	раскрашены_рельсы = false;
-            //}
+            UpdateSignalHighlight();
             if (мир == null || мир.ВсеДороги == null) return;
             if (раскрашены_рельсы)
             {
-                foreach (Road дорога in мир.ВсеДороги) дорога.Color = 0;
+                foreach (Road дорога in мир.ВсеДороги)
+                {
+                    if (дорога == null) continue;
+                    дорога.DrawOnTop = false;
+                    дорога.Color = 0;
+                }
                 раскрашены_рельсы = false;
             }
             try
@@ -404,9 +512,12 @@ namespace Trancity
 				}
 				if (Stops_Button.Pushed && Stops_Box.SelectedIndex >= 0)
 				{
-					Road[] всеДороги = мир.остановки[Stops_Box.SelectedIndex].частьПути;
-					for (int i = 0; i < всеДороги.Length; i++) всеДороги[i].Color = 255;
-					раскрашены_рельсы = true;
+					var stop = мир.остановки[Stops_Box.SelectedIndex];
+                    if (stop.road != null) stop.road.HighlightSpline();
+                    if (stop.частьПути != null)
+                        foreach (var road in stop.частьПути)
+                            if (road != null) road.HighlightSpline();
+                    раскрашены_рельсы = true;
 				}
                 if (Route_Button.Pushed && Route_Box.SelectedIndex >= 0 && Route_Runs_Box.SelectedIndex >= 0)
                 {
@@ -416,11 +527,22 @@ namespace Trancity
                         for (int j = 0; j < trip.pathes.Length; j++)
                         {
                             if (trip.pathes[j] == null) continue;
-                            if (j == 0) trip.pathes[j].Color = 16711680;                 // начало — красный
+                        trip.pathes[j].DrawOnTop = true;
+                        if (j == 0) trip.pathes[j].Color = 16711680;
                             else if (j == trip.pathes.Length - 1) trip.pathes[j].Color = 65280;   // конец — зелёный
                             else if (trip.inPark && j >= trip.inParkIndex) trip.pathes[j].Color = 16776960;  // парковая часть — жёлтый
-                            else trip.pathes[j].Color = 255;                              // середина — синий
+                    else trip.pathes[j].HighlightSpline();
                         }
+                        раскрашены_рельсы = true;
+                    }
+                }
+                if (Signals_Button.Pushed && Signals_Box.SelectedIndex >= 0)
+                {
+                    var system = выбранная_сигнальная_система;
+                    int contact = Signals_Element_Box.SelectedIndex - system.vsignals.Count;
+                    if (contact >= 0 && contact < system.элементы.Count && system.элементы[contact].дорога != null)
+                    {
+                        system.элементы[contact].дорога.HighlightSpline();
                         раскрашены_рельсы = true;
                     }
                 }
@@ -428,7 +550,7 @@ namespace Trancity
 				{
 					int index = Svetofor_Element_Box.SelectedIndex - выбранная_светофорная_система.светофоры.Count;
 					if (выбранная_светофорная_система.светофорные_сигналы[index].дорога != null)
-						выбранная_светофорная_система.светофорные_сигналы[index].дорога.Color = 255;
+						выбранная_светофорная_система.светофорные_сигналы[index].дорога.HighlightSpline();
 					раскрашены_рельсы = true;
 				}
             }

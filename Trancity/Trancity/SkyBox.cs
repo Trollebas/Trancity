@@ -1,4 +1,4 @@
-using Common;
+﻿using Common;
 using Engine;
 using SlimDX;
 using SlimDX.Direct3D9;
@@ -12,6 +12,7 @@ namespace Trancity
     {
         private MeshVertex[] vertexes;
         private Effect effect;
+        internal Effect DeviceEffect => effect;
         private bool created;
 
         public static bool draw;
@@ -33,7 +34,7 @@ namespace Trancity
 
         private static string SkyboxRoot
         {
-            get { return Application.StartupPath + "\\Data\\Skybox"; }
+            get { return CityPackage.Data("Skybox"); }
         }
 
         /// <summary>
@@ -327,8 +328,9 @@ namespace Trancity
                 || _meshTextures[0] == null) return;
             if (MyDirect3D.Alpha || !created) return;
 
-            using (new VertexDeclaration(MyDirect3D.device, MeshVertex.Format))
+            using (var declaration = new VertexDeclaration(MyDirect3D.device, MeshVertex.Format))
             {
+                MyDirect3D.device.VertexDeclaration = declaration;
                 effect.SetTexture("texture0", _meshTextures[0]);
                 effect.SetValue("hasTexture", value: true);
                 effect.SetValue("intencity", MyDirect3D.light_intency);
@@ -336,11 +338,17 @@ namespace Trancity
                     ((IMatrixObject)this).GetMatrix(0)
                     * MyDirect3D.device.GetTransform(TransformState.Projection));
                 effect.Begin(FX.None);
-                effect.BeginPass(0);
-                MyDirect3D.device.DrawUserPrimitives(
-                    PrimitiveType.TriangleList, vertexes.Length / 3, vertexes);
-                effect.EndPass();
-                effect.End();
+                try
+                {
+                    effect.BeginPass(0);
+                    try
+                    {
+                        MyDirect3D.device.DrawUserPrimitives(
+                            PrimitiveType.TriangleList, vertexes.Length / 3, vertexes);
+                    }
+                    finally { effect.EndPass(); }
+                }
+                finally { effect.End(); }
             }
         }
     }

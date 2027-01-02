@@ -14,8 +14,22 @@ namespace Trancity
 		static SplineLoader()
 		{
 			splines = new List<SplineModel>();
-			XmlDocument xmlDocument = new XmlDocument();
-			string text = Application.StartupPath + "\\Data\\Splines\\";
+            Reload();
+        }
+
+        private static string loadedRoot;
+        private static bool loadedEditorOnly;
+
+        internal static void Reload()
+        {
+            // При первом обращении каталог уже прочитал статический конструктор.
+            string root = CityPackage.Root ?? Application.StartupPath;
+            if (loadedRoot == root && loadedEditorOnly == CityPackage.EditorOnly) return;
+            loadedRoot = root;
+            loadedEditorOnly = CityPackage.EditorOnly;
+            splines.Clear();
+			XmlDocument xmlDocument = new XmlDocument { XmlResolver = null };
+			string text = CityPackage.Data("Splines");
 			if (!Directory.Exists(text))
 			{
 				Logger.Log("SplineLoader", "Directory " + text + " not found!");

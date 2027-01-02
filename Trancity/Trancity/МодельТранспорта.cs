@@ -258,6 +258,11 @@ namespace Trancity
 		public List<МодельДверей> модельДверей = new List<МодельДверей>();
 
 		public string name;
+        internal bool FromPackage;
+        internal bool MatchesSelection(string text) => text == SelectionName ||
+            (FromPackage && (text == name + " (Доб.)" || text == name + " (Add-on)"));
+
+        internal string SelectionName => FromPackage ? name + Localization.Ui("Additional", " (Доб.)", " (Add-on)") : name;
 
 		public string dir;
 

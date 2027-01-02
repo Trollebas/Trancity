@@ -33,16 +33,11 @@ namespace Trancity
             }
         }
 
-        private WireFlagsSnapshot CaptureWireFlags(Контактный_провод[] extra)
+        private static WireFlagsSnapshot CaptureWireFlags(Контактный_провод[] trolley, Контактный_провод[] tram, Контактный_провод[] extra)
         {
             var s = new WireFlagsSnapshot();
-            if (мир != null)
-            {
-                var tw = мир.контактныеПровода;
-                if (tw != null) for (int i = 0; i < tw.Length; i++) s.Add(tw[i]);
-                var tr = мир.контактныеПровода2;
-                if (tr != null) for (int i = 0; i < tr.Length; i++) s.Add(tr[i]);
-            }
+            foreach (var w in trolley) s.Add(w);
+            if (tram != null) foreach (var w in tram) s.Add(w);
             if (extra != null)
                 for (int i = 0; i < extra.Length; i++) s.Add(extra[i]);
             return s;
@@ -59,7 +54,7 @@ namespace Trancity
 				DoublePoint doublePoint = cursor_pos;
 				List<Контактный_провод> list = new List<Контактный_провод>();
 				List<int> list2 = new List<int>();
-				for (int i = 0; i < мир.контактныеПровода.Length; i++)
+				foreach (int i in trolleyLookup.Find(мир.контактныеПровода, doublePoint, 0.5, false))
 				{
 					Контактный_провод контактный_провод = мир.контактныеПровода[i];
 					DoublePoint doublePoint2 = (doublePoint - контактный_провод.начало) / (контактный_провод.конец - контактный_провод.начало);
@@ -82,7 +77,7 @@ namespace Trancity
 			get
 			{
 				DoublePoint doublePoint = cursor_pos;
-				for (int i = 0; i < мир.контактныеПровода2.Length; i++)
+				foreach (int i in tramLookup.Find(мир.контактныеПровода2, doublePoint, 0.5, false))
 				{
 					Трамвайный_контактный_провод трамвайный_контактный_провод = мир.контактныеПровода2[i];
 					DoublePoint doublePoint2 = (doublePoint - трамвайный_контактный_провод.начало) / (трамвайный_контактный_провод.конец - трамвайный_контактный_провод.начало);

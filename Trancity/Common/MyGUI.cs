@@ -1,4 +1,4 @@
-using Engine;
+﻿using Engine;
 using SlimDX;
 using SlimDX.Direct3D9;
 using System;
@@ -17,6 +17,7 @@ namespace Common
 
         public static bool text_outline = false;   // обводка HUD-текста
         public static SlimDX.Direct3D9.Font default_font_small;
+        public static SlimDX.Direct3D9.Font menu_value_font;
 
         public static int progress_color = 16777215;
 
@@ -47,6 +48,8 @@ namespace Common
         public static void Initialize()
 		{
 			default_font = new SlimDX.Direct3D9.Font(MyDirect3D.device, new System.Drawing.Font("Verdana", 16f));
+            using (var face = new System.Drawing.Font("Verdana", MyDirect3D.Window_Width < 850 ? 14f : 17f, FontStyle.Bold))
+                menu_value_font = new SlimDX.Direct3D9.Font(MyDirect3D.device, face);
             default_font_small = new SlimDX.Direct3D9.Font(MyDirect3D.device,new System.Drawing.Font("Verdana", 11f, FontStyle.Bold));
             splash_font_city = new SlimDX.Direct3D9.Font(MyDirect3D.device, new System.Drawing.Font("Arial", 35f, FontStyle.Strikeout));
             splash_font_big = new SlimDX.Direct3D9.Font(MyDirect3D.device, new System.Drawing.Font("Verdana", 80f, FontStyle.Bold));
@@ -133,7 +136,11 @@ namespace Common
         /// </summary>
         public static void ReleaseDeviceResources()
         {
+            MyButton.ReleaseFonts();
             try { default_font?.Dispose(); } catch { }
+            try { default_font_small?.Dispose(); } catch { }
+            try { menu_value_font?.Dispose(); } catch { }
+            menu_value_font = null;
             try { splash_font_big?.Dispose(); } catch { }
             try { splash_font_city?.Dispose(); } catch { }
             try { splash_font_status?.Dispose(); } catch { }
@@ -142,6 +149,7 @@ namespace Common
             try { white_tex?.Dispose(); } catch { }
 
             default_font = null;
+            default_font_small = null;
             splash_font_big = null;
             splash_font_city = null;
             splash_font_status = null;

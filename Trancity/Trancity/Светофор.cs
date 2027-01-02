@@ -21,13 +21,31 @@ namespace Trancity
 		public Светофор(string name)
 			: base(name, 2)
 		{
-			green_mtrl = (int)model.FindNumericArg("green_mtrl", -1);
+			 // Отсутствие корпуса не должно прерывать загрузку логических сигналов.
+            if (model == null)
+            {
+                green_mtrl = red_mtrl = yellow_mtrl = -1;
+                return;
+            }
+            green_mtrl = (int)model.FindNumericArg("green_mtrl", -1);
 			red_mtrl = (int)model.FindNumericArg("red_mtrl", -1);
 			yellow_mtrl = (int)model.FindNumericArg("yellow_mtrl", -1);
 			tex_count = (int)model.FindNumericArg("custom_tex_count", 0);
 		}
 
-		public override void CreateMesh()
+		internal void SwapModel(Светофор temp)
+        {
+            SwapSignal(temp);
+            SwapField(ref green_mtrl, ref temp.green_mtrl);
+            SwapField(ref red_mtrl, ref temp.red_mtrl);
+            SwapField(ref yellow_mtrl, ref temp.yellow_mtrl);
+            SwapField(ref tex_count, ref temp.tex_count);
+            SwapField(ref зелёная_стрелка, ref temp.зелёная_стрелка);
+            SwapField(ref жёлтая_стрелка, ref temp.жёлтая_стрелка);
+            SwapField(ref красная_стрелка, ref temp.красная_стрелка);
+        }
+
+        public override void CreateMesh()
 		{
 			if (model == null)
 			{
@@ -35,6 +53,7 @@ namespace Trancity
 			}
 			meshDir = model.dir;
 			base.CreateMesh();
+            if (_meshMaterials == null) return;
 			if (green_mtrl >= _meshMaterials.Length)
 			{
 				green_mtrl = -1;
@@ -75,7 +94,7 @@ namespace Trancity
 
 		public void Custom_render(bool нужен_зелёный, bool нужен_жёлтый, bool нужен_красный)
 		{
-            if (MatricesCount == 0 && _meshMaterials == null)
+            if (_meshMaterials == null)
 			{
 				return;
 			}

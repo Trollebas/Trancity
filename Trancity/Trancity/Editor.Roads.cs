@@ -23,6 +23,33 @@ namespace Trancity
 			public double[] направления = new double[2];
 			public DoublePoint[] начало;
 			public Контактный_провод[] провода;
+            private bool reverseLocked;
+            private bool altWasDown, ignoreAlt;
+            public Контактный_провод previewSnap;
+            public bool previewReverse;
+
+            public bool ReversePreview(bool down)
+            {
+                if (!down) ignoreAlt = false;
+                if (reverseLocked && down && !altWasDown)
+                {
+                    reverseLocked = false;
+                    ignoreAlt = true;
+                }
+                altWasDown = down;
+                return reverseLocked || (down && !ignoreAlt);
+            }
+
+            public void StartPreview(bool reverse, bool down)
+            {
+                стадия = Стадия_стоительства.Нет;
+                начало = конец = null;
+                previewSnap = null;
+                reverseLocked = reverse;
+                altWasDown = down;
+                ignoreAlt = false;
+            }
+            public double previewStart, previewEnd;
 			public Стадия_стоительства стадия;
 
 			public Строящиеся_провода()

@@ -1,4 +1,4 @@
-using Engine;
+﻿using Engine;
 using Engine.Controls;
 using SlimDX;
 using SlimDX.Direct3D9;
@@ -48,6 +48,7 @@ namespace Common
         private static float t;
         private static bool _alpha = false;
         public static Effect test_effect;
+        private static readonly Light[] initialLights = new Light[11];
         public static float light_intency = 1f;
         public static int light_color = 120;
 
@@ -105,7 +106,7 @@ namespace Common
             // ★ МЕНЯЕМ D16 НА D24S8 (24-bit Depth + 8-bit Stencil)
             pp.AutoDepthStencilFormat = Format.D24S8;
 
-            pp.PresentationInterval = PresentInterval.Default;
+            pp.PresentationInterval = _deviceOptionsSet && !_deviceOptions.vSync ? PresentInterval.Immediate : PresentInterval.Default;
             pp.Multisample = MultisampleType.None;
             pp.MultisampleQuality = 0;
             if (_renderControl is Control c)
@@ -166,6 +167,7 @@ namespace Common
                             case 9: lightData.Direction = new Vector3(1f, 0f, -1f); break;
                             case 10: lightData.Direction = new Vector3(0f, 1f, 0f); break;
                         }
+                        initialLights[j] = lightData;
                         device.SetLight(j, lightData);
                         device.EnableLight(j, enable: true);
                     }
@@ -213,7 +215,12 @@ namespace Common
                     try
                     {
                         string depthFmt = "?";
-                        try { depthFmt = device.DepthStencilSurface.Description.Format.ToString(); } catch { }
+                        try
+                        {
+                            using (var depth = device.DepthStencilSurface)
+                                depthFmt = depth.Description.Format.ToString();
+                        }
+                        catch { }
 
                         Logger.Log("DirectX9", "Device: depth=" + depthFmt + ", zfar=" + zfarplane
                             + ", msaa=" + device.GetRenderState(RenderState.MultisampleAntialias));
@@ -235,7 +242,7 @@ namespace Common
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("Unexpected error occured while creating a device.\nThe created device may work incorrectly.\n" + ex.ToString(), "Direct3D", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                    MessageBox.Show(Localization.Ui("DeviceWarning", "Ошибка создания устройства. Оно может работать некорректно.", "An error occurred while creating the device. It may not work correctly.") + "\n" + ex.ToString(), "Direct3D", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                 }
                 return true;
             }
@@ -288,7 +295,7 @@ namespace Common
             Camera_Position = position;
             Camera_Rotation = rotation;
 
-            float fovRad = (Trancity.GameSettings.FOV * (float)Math.PI) / 180f;
+            float fovRad = (Trancity.GameSettings.ProjectionFOV * (float)Math.PI) / 180f;
             float nearPlane = 4.0f;
             float fovHeight = 2.0f * nearPlane * (float)Math.Tan(fovRad / 2.0f);
             float fovWidth = fovHeight * ((float)viewport_width / viewport_height);
@@ -440,7 +447,7 @@ namespace Common
         /// Возвращает true, если рендерить можно (устройство живо или успешно
         /// пересоздано). Возвращает false, если рендерить нельзя (DeviceLost).
         /// </summary>
-        public static bool EnsureDeviceReady()
+        public static bool EnsureDeviceReady(SlimDX.Direct3D9.Effect skyEffect = null)
         {
             if (device == null) return false;
 
@@ -450,7 +457,9 @@ namespace Common
                 // В этой сборке SlimDX: ResultCode.Success / .DeviceLost / .DeviceNotReset —
                 // это статические поля ТИПА Result. Поэтому сравниваем Result с Result,
                 // без приведений к ResultCode и без .Code.
-                Result r = device.TestCooperativeLevel();
+                Result r;
+                try { r = device.TestCooperativeLevel(); }
+                catch (Direct3D9Exception ex) { r = ex.ResultCode; }
 
                 if (r == ResultCode.Success)
                     return true;                        // всё хорошо
@@ -465,17 +474,29 @@ namespace Common
                         // ★ Освобождаем ресурсы, созданные на DefaultPool.
                         //   Font/Sprite/Texture при Reset становятся невалидными.
                         MyGUI.ReleaseDeviceResources();   // Font/Sprite/TestTexture — Dispose
+                        test_effect?.OnLostDevice();
+                        skyEffect?.OnLostDevice();
                         device.Reset(BuildPresentParameters());
+                        test_effect?.OnResetDevice();
+                        skyEffect?.OnResetDevice();
+                        viewport_x = null;
                         // ★ Пересоздаём ресурсы GUI.
                         MyGUI.Initialize();               // создать заново
                         // ★ Возвращаем RenderState — Reset их сбрасывает.
                         ReapplyRenderStates();            // вернуть RenderState после Reset
+                        _resetFailed = false;
                         Logger.Log("DirectX9", "Device reset OK");
                         return true;
                     }
                     catch (Direct3D9Exception ex)
                     {
-                        Logger.Log("DirectX9", "Device reset failed: " + ex.Message);
+                        int now = Environment.TickCount;
+                        if (!_resetFailed || unchecked((uint)(now - _lastResetLog)) >= 5000)
+                        {
+                            Logger.Log("DirectX9", "Device reset failed: " + ex.Message);
+                            _lastResetLog = now;
+                        }
+                        _resetFailed = true;
                         return false;
                     }
                 }
@@ -494,73 +515,8 @@ namespace Common
             return false;
         }
 
-        private static bool _wasFullscreenBeforeLost;
-
-        /// <summary>
-        /// Окно свернули. Переводим swap chain в оконный режим.
-        /// В fullscreen D3D9 это обязательно — иначе Reset после
-        /// разворота падает с D3DERR_INVALIDCALL.
-        /// </summary>
-        public static void OnWindowMinimized()
-        {
-            if (device == null) return;
-            if (windowed) return;
-
-            _wasFullscreenBeforeLost = true;
-            try
-            {
-                windowed = true;
-                if (_deviceOptionsSet)
-                {
-                    Window_Width = _deviceOptions.windowedX;
-                    Window_Height = _deviceOptions.windowedY;
-                }
-
-                MyGUI.ReleaseDeviceResources();
-                device.Reset(BuildPresentParameters());
-                MyGUI.Initialize();
-                ReapplyRenderStates();
-
-                Logger.Log("DirectX9", "Minimized → windowed");
-            }
-            catch (Exception ex)
-            {
-                Logger.Log("DirectX9", "OnWindowMinimized: " + ex.Message);
-            }
-        }
-
-        /// <summary>
-        /// Окно вернули. Если до сворачивания были в fullscreen —
-        /// возвращаем fullscreen.
-        /// </summary>
-        public static void OnWindowRestored()
-        {
-            if (device == null) return;
-            if (!_wasFullscreenBeforeLost) return;
-
-            _wasFullscreenBeforeLost = false;
-            try
-            {
-                windowed = false;
-                if (_deviceOptionsSet)
-                {
-                    Window_Width = _deviceOptions.fullscreenX;
-                    Window_Height = _deviceOptions.fullscreenY;
-                }
-
-                MyGUI.ReleaseDeviceResources();
-                device.Reset(BuildPresentParameters());
-                MyGUI.Initialize();
-                ReapplyRenderStates();
-
-                Logger.Log("DirectX9", "Restored → fullscreen");
-            }
-            catch (Exception ex)
-            {
-                Logger.Log("DirectX9", "OnWindowRestored: " + ex.Message);
-            }
-        }
-
+        private static bool _resetFailed;
+        private static int _lastResetLog;
         private static void ReapplyRenderStates()
         {
             if (device == null) return;
@@ -596,7 +552,10 @@ namespace Common
 
             // Освещение — заново, как в Initialize.
             for (int j = 0; j < 11; j += 2)
+            {
+                device.SetLight(j, initialLights[j]);
                 device.EnableLight(j, enable: true);
+            }
         }
     }
 }
